@@ -1,0 +1,115 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum UserRole {
+  ADMIN
+  USER
+}
+
+enum VerificationDecision {
+  APPROVE
+  REJECT
+}
+
+model User {
+  id                String     @id @default(cuid())
+  servicePpoId      String     @unique @map("service_ppo_id")
+  name              String
+  phone             String     @unique
+  status            UserStatus @default(PENDING)
+  role              UserRole   @default(USER)
+  publicIdentityKey Bytes?     @map("public_identity_key")
+  createdAt         DateTime   @default(now()) @map("created_at")
+
+  verificationRequests      VerificationRequest[] @relation("VerificationRequestUser")
+  reviewedVerificationRequests VerificationRequest[] @relation("VerificationRequestReviewer")
+  createdGroups             Group[]               @relation("GroupCreator")
+  groupMemberships          GroupMember[]
+  sentMessages              Message[]             @relation("MessageSender")
+  receivedMessages          Message[]             @relation("MessageRecipient")
+  auditEvents               AuditLog[]
+
+  @@map("users")
+}
+
+model VerificationRequest {
+  id          String               @id @default(cuid())
+  userId      String               @map("user_id")
+  submittedAt DateTime             @default(now()) @map("submitted_at")
+  reviewedBy  String?              @map("reviewed_by")
+  decision    VerificationDecision?
+
+  user     User  @relation("VerificationRequestUser", fields: [userId], references: [id], onDelete: Cascade)
+  reviewer User? @relation("VerificationRequestReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
+
+  @@map("verification_requests")
+}
+
+model Group {
+  id                     String   @id @default(cuid())
+  name                   String
+  createdBy              String   @map("created_by")
+  groupKeyWrappedDefault Bytes    @map("group_key_wrapped_default")
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  creator  User          @relation("GroupCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  members  GroupMember[]
+  messages Message[]
+
+  @@map("groups")
+}
+
+model GroupMember {
+  groupId         String   @map("group_id")
+  userId          String   @map("user_id")
+  wrappedGroupKey Bytes    @map("wrapped_group_key")
+  joinedAt        DateTime @default(now()) @map("joined_at")
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, userId])
+  @@map("group_members")
+}
+
+model Message {
+  id            String    @id @default(cuid())
+  senderId      String    @map("sender_id")
+  groupId       String?   @map("group_id")
+  recipientId   String?   @map("recipient_id")
+  ciphertext    Bytes
+  ratchetHeader Bytes     @map("ratchet_header")
+  sentAt        DateTime  @default(now()) @map("sent_at")
+  deliveredAt   DateTime? @map("delivered_at")
+
+  sender    User  @relation("MessageSender", fields: [senderId], references: [id], onDelete: Restrict)
+  group     Group? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  recipient User? @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: SetNull)
+
+  @@map("messages")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String   @map("actor_id")
+  action    String
+  targetId  String   @map("target_id")
+  timestamp DateTime @default(now())
+
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@map("audit_log")
+}
+
