@@ -392,13 +392,13 @@ RakshaSetu intentionally avoids making security claims that the current MVP cann
 
 ### We do NOT claim:
 
-❌ 100% protection against screenshots
-❌ Full device-level VPN enforcement in the MVP
-❌ Production military/on-premise infrastructure
-❌ Full Signal group Sender-Key ratcheting
-❌ Protection against fully compromised/rooted devices
-❌ Production-grade MFA
-❌ Formal third-party penetration-testing results
+❌ 100% protection against screenshots                                                       
+❌ Full device-level VPN enforcement in the MVP                                              
+❌ Production military/on-premise infrastructure                                             
+❌ Full Signal group Sender-Key ratcheting                                                   
+❌ Protection against fully compromised/rooted devices                                       
+❌ Production-grade MFA                                                                      
+❌ Formal third-party penetration-testing results                                            
 
 Instead, each security feature is clearly scoped to what is **actually implemented and demonstrable**.
 
