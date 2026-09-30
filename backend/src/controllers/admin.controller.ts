@@ -78,9 +78,9 @@ export async function reviewVerificationRequest(request: Request, response: Resp
     });
   });
 
-  if (generatedOtp) {
+  if (generatedOtp && process.env.NODE_ENV !== "production") {
     console.info(
-      "DEV MODE — replace with real MSG91 SMS send before production. OTP generated and stored hashed; plaintext logging is disabled."
+      `[DEV MODE — replace with real MSG91 SMS send before production] Approval OTP for user ${id}: ${generatedOtp}`
     );
   }
 
