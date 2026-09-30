@@ -1,4 +1,23 @@
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
+
+function secretSchema(name: string) {
+  return z.preprocess(
+    (value) => (typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined),
+    z
+      .string()
+      .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/, `${name} must be base64`)
+      .refine((value) => Buffer.from(value, "base64").length >= 32, {
+        message: `${name} must contain at least 32 random bytes`
+      })
+      .default(() => {
+        if (process.env.NODE_ENV === "production") {
+          throw new Error(`${name} must be set in production environment`);
+        }
+        return randomBytes(32).toString("base64");
+      })
+  );
+}
 
 const environmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -10,18 +29,8 @@ const environmentSchema = z.object({
     .refine((origins) => origins.length > 0 && !origins.includes("*"), {
       message: "CORS_ORIGINS must contain explicit origins and cannot include *"
     }),
-  JWT_SECRET: z
-    .string()
-    .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/, "JWT_SECRET must be base64")
-    .refine((value) => Buffer.from(value, "base64").length >= 32, {
-      message: "JWT_SECRET must contain at least 32 random bytes"
-    }),
-  JWT_REFRESH_SECRET: z
-    .string()
-    .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/, "JWT_REFRESH_SECRET must be base64")
-    .refine((value) => Buffer.from(value, "base64").length >= 32, {
-      message: "JWT_REFRESH_SECRET must contain at least 32 random bytes"
-    })
+  JWT_SECRET: secretSchema("JWT_SECRET"),
+  JWT_REFRESH_SECRET: secretSchema("JWT_REFRESH_SECRET")
 });
 
 export const env = environmentSchema.parse({

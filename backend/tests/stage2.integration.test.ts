@@ -1,9 +1,10 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import jwt from "jsonwebtoken";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const runId = randomUUID().replace(/-/g, "").slice(0, 16);
+const runDigits = randomInt(1_000_000, 10_000_000).toString();
 const jwtSecret = randomBytes(32).toString("base64");
 const refreshSecret = randomBytes(32).toString("base64");
 
@@ -15,11 +16,11 @@ let registeredUserId: string;
 const createdUserIds: string[] = [];
 
 function testPhone(sequence: number): string {
-  return `+91${runId.slice(0, 7)}${sequence.toString().padStart(4, "0")}`;
+  return `+91${runDigits}${sequence.toString().padStart(4, "0")}`;
 }
 
 function testServicePpoId(sequence: number): string {
-  return `TEST-${runId}-${sequence}`;
+  return `TEST-${runId.toUpperCase()}-${sequence}`;
 }
 
 beforeAll(async () => {
