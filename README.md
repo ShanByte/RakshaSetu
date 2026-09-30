@@ -15,7 +15,7 @@ Closed-group messaging for defence personnel with HQ-verified onboarding.
    cp backend/.env.example backend/.env
    ```
 
-2. For local Docker development, no database password is required: Docker Compose provides an internal Postgres connection using local development trust authentication. Set `CORS_ORIGINS` in `backend/.env` to the frontend origin you will use, for example `http://localhost:5173`.
+2. For local Docker development, no database password is required: Docker Compose provides an internal Postgres connection using local development trust authentication. Set `CORS_ORIGINS` in `backend/.env` to the frontend origin you will use, for example `http://localhost:5173`. Set `JWT_SECRET` and `JWT_REFRESH_SECRET` to distinct base64 values containing at least 32 random bytes. Generate each locally with `openssl rand -base64 32`; never commit either value.
 
 3. Start PostgreSQL and the API:
 

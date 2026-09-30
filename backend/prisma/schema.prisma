@@ -33,23 +33,25 @@ model User {
   publicIdentityKey Bytes?     @map("public_identity_key")
   createdAt         DateTime   @default(now()) @map("created_at")
 
-  verificationRequests      VerificationRequest[] @relation("VerificationRequestUser")
+  verificationRequests         VerificationRequest[] @relation("VerificationRequestUser")
   reviewedVerificationRequests VerificationRequest[] @relation("VerificationRequestReviewer")
-  createdGroups             Group[]               @relation("GroupCreator")
-  groupMemberships          GroupMember[]
-  sentMessages              Message[]             @relation("MessageSender")
-  receivedMessages          Message[]             @relation("MessageRecipient")
-  auditEvents               AuditLog[]
+  createdGroups                Group[]               @relation("GroupCreator")
+  groupMemberships             GroupMember[]
+  sentMessages                 Message[]             @relation("MessageSender")
+  receivedMessages             Message[]             @relation("MessageRecipient")
+  auditEvents                  AuditLog[]
 
   @@map("users")
 }
 
 model VerificationRequest {
-  id          String               @id @default(cuid())
-  userId      String               @map("user_id")
-  submittedAt DateTime             @default(now()) @map("submitted_at")
-  reviewedBy  String?              @map("reviewed_by")
-  decision    VerificationDecision?
+  id           String                @id @default(cuid())
+  userId       String                @map("user_id")
+  submittedAt  DateTime              @default(now()) @map("submitted_at")
+  reviewedBy   String?               @map("reviewed_by")
+  decision     VerificationDecision?
+  otpHash      String?               @map("otp_hash")
+  otpExpiresAt DateTime?             @map("otp_expires_at")
 
   user     User  @relation("VerificationRequestUser", fields: [userId], references: [id], onDelete: Cascade)
   reviewer User? @relation("VerificationRequestReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
@@ -94,9 +96,9 @@ model Message {
   sentAt        DateTime  @default(now()) @map("sent_at")
   deliveredAt   DateTime? @map("delivered_at")
 
-  sender    User  @relation("MessageSender", fields: [senderId], references: [id], onDelete: Restrict)
+  sender    User   @relation("MessageSender", fields: [senderId], references: [id], onDelete: Restrict)
   group     Group? @relation(fields: [groupId], references: [id], onDelete: SetNull)
-  recipient User? @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: SetNull)
+  recipient User?  @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: SetNull)
 
   @@map("messages")
 }
@@ -112,4 +114,3 @@ model AuditLog {
 
   @@map("audit_log")
 }
-
