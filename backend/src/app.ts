@@ -2,6 +2,7 @@ import cors from "cors";
 import express from "express";
 import helmet from "helmet";
 import { env } from "./config/env.js";
+import { AppError } from "./errors/app-error.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
 import { adminRouter } from "./routes/admin.routes.js";
 import { auditRouter } from "./routes/audit.routes.js";
@@ -21,7 +22,7 @@ export function createApp(): express.Express {
           return;
         }
 
-        callback(new Error("Origin is not allowed by CORS policy"));
+        callback(new AppError(403, "CORS_FORBIDDEN", "Origin is not allowed by CORS policy"));
       },
       credentials: true
     })

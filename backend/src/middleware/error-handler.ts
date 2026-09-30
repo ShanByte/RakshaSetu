@@ -29,6 +29,11 @@ export function errorHandler(
     return;
   }
 
+  if (error instanceof SyntaxError && "status" in error && (error as { status: number }).status === 400) {
+    response.status(400).json({ error: "Malformed JSON payload", code: "BAD_REQUEST" });
+    return;
+  }
+
   if (env.NODE_ENV !== "test") {
     console.error(error);
   }
