@@ -3,9 +3,11 @@ import express from "express";
 import helmet from "helmet";
 import { env } from "./config/env.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
-import { healthRouter } from "./routes/health.routes.js";
 import { adminRouter } from "./routes/admin.routes.js";
+import { auditRouter } from "./routes/audit.routes.js";
 import { authRouter } from "./routes/auth.routes.js";
+import { groupRouter } from "./routes/group.routes.js";
+import { healthRouter } from "./routes/health.routes.js";
 
 export function createApp(): express.Express {
   const app = express();
@@ -28,6 +30,8 @@ export function createApp(): express.Express {
   app.use(healthRouter);
   app.use(authRouter);
   app.use("/admin", adminRouter);
+  app.use("/groups", groupRouter);
+  app.use("/audit-log", auditRouter);
   app.use(notFoundHandler);
   app.use(errorHandler);
 

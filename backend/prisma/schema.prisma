@@ -64,7 +64,7 @@ model Group {
   id                     String   @id @default(cuid())
   name                   String
   createdBy              String   @map("created_by")
-  groupKeyWrappedDefault Bytes    @map("group_key_wrapped_default")
+  groupKeyWrappedDefault Bytes?   @map("group_key_wrapped_default")
   createdAt              DateTime @default(now()) @map("created_at")
 
   creator  User          @relation("GroupCreator", fields: [createdBy], references: [id], onDelete: Restrict)
