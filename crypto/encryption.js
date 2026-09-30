@@ -20,3 +20,11 @@ function decrypt(ciphertext, ratchetHeader) {
 }
 
 module.exports = { encrypt, decrypt };
+
+// TEMP TEST
+const result = encrypt("Meet at the base at 5pm");
+console.log("Ciphertext:", result.ciphertext);
+console.log("Ratchet Header (IV):", result.ratchetHeader);
+
+const original = decrypt(result.ciphertext, result.ratchetHeader);
+console.log("Decrypted:", original);
