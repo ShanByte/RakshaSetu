@@ -8,8 +8,8 @@ function encrypt(message) {
   const encrypted = Buffer.concat([cipher.update(message, 'utf8'), cipher.final()]);
   
   return {
-    ciphertext: encrypted,
-    ratchetHeader: iv
+    ciphertext: encrypted,      // Buffer - goes into the `ciphertext` field
+    ratchetHeader: iv           // Buffer - goes into the `ratchetHeader` field (repurposed to hold IV)
   };
 }
 
