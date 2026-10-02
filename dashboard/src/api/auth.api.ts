@@ -5,6 +5,7 @@ export interface RequestOtpResponse {
   message: string;
   retryAfterSeconds?: number;
   rateLimitPolicy?: string;
+  devOtp?: string;
 }
 
 export interface LoginResponse {
@@ -13,7 +14,7 @@ export interface LoginResponse {
 }
 
 export async function requestOtp(phone: string): Promise<RequestOtpResponse> {
-  const result = await apiFetch<{ message: string }>('/request-otp', {
+  const result = await apiFetch<{ message: string; devOtp?: string }>('/request-otp', {
     method: 'POST',
     body: JSON.stringify({ phone }),
     skipAuth: true,
@@ -26,6 +27,7 @@ export async function requestOtp(phone: string): Promise<RequestOtpResponse> {
     message: result.data.message,
     retryAfterSeconds: retryAfter ? parseInt(retryAfter, 10) : undefined,
     rateLimitPolicy: rateLimitPolicy || undefined,
+    devOtp: result.data.devOtp,
   };
 }
 

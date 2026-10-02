@@ -244,6 +244,116 @@ For 1-to-1 messaging, the server only handles the encrypted payload and does not
 
 ---
 
+# 📲 OTP Delivery
+
+### Overview & Operational Mode
+
+In this build, RakshaSetu deliberately utilizes **console OTP delivery** (`OTP_MODE=console` in `.env`). Commercial SMS transmission within India requires mandatory Telecom Commercial Communications Customer Preference Regulations (TCCCPR) DLT registration, principal entity registration, sender ID (header) binding, and pre-approved SMS content templates. To preserve frictionless testing without commercial gateway commitments during this phase, OTP delivery is handled locally while maintaining production-grade cryptographic separation and an enterprise-ready swappable interface.
+
+### How to Read OTPs
+
+OTPs are generated cryptographically (via `crypto.randomInt` for 6-digit numerical codes) and stored strictly as bcrypt hashes in PostgreSQL. In development, the active OTP code can be retrieved via:
+
+1. **Backend Server Logs (stdout):**
+   Whenever an OTP is generated during admin approval or via the `/request-otp` endpoint, the centralized `sendOtp(phone, code)` interface logs:
+   ```text
+   [DEV MODE — replace with real MSG91 SMS send before production] OTP for phone +919876543210: 123456
+   ```
+   Inspect live container logs with:
+   ```bash
+   docker compose logs -f backend
+   ```
+
+2. **Dashboard Dev Mode Banner:**
+   When testing via the React Admin Dashboard in local development (`NODE_ENV === "development"` and Vite `import.meta.env.MODE !== 'production'`), a yellow **DEV MODE — OTP: XXXXXX** banner automatically appears on the OTP entry screen upon requesting an OTP.
+   - **Production Safety:** The banner is structurally blocked in production: the backend controllers never return `devOtp` outside `NODE_ENV === "development"`, and Vite's build pipeline statically replaces `import.meta.env.MODE !== 'production'` with `false`, permanently eliminating the banner markup and code via dead-code elimination. No backdoor endpoints or bypass mechanisms exist.
+
+---
+
+### Swappable SMS Architecture (`sendOtp` Interface)
+
+All OTP delivery is routed through a single, swappable function in `backend/src/utils/otp.ts`:
+
+```typescript
+export async function sendOtp(phone: string, code: string): Promise<void> {
+  if (env.NODE_ENV !== "production") {
+    console.info(
+      `[DEV MODE — replace with real MSG91 SMS send before production] OTP for phone ${phone}: ${code}`
+    );
+  }
+}
+```
+
+Neither `auth.controller.ts` nor `admin.controller.ts` contains inline logging or vendor-specific SMS logic. Swapping to an SMS gateway requires updating only this centralized function and configuring `.env`.
+
+---
+
+### Reference Code: MSG91 SMS Integration (Inactive / Documentation Only)
+
+> ⚠️ **Reference Only:** The snippet below is NOT active code in this build. It serves as an architectural template for integrating MSG91 once DLT registration and template approvals are completed.
+
+To switch to real SMS delivery in a future release:
+1. Set `OTP_MODE=sms` in `.env`.
+2. Add `MSG91_AUTH_KEY` and `MSG91_OTP_TEMPLATE_ID` to environment configuration.
+3. Update `backend/src/utils/otp.ts` to branch on `env.OTP_MODE`:
+
+```typescript
+// REFERENCE IMPLEMENTATION ONLY — NOT ACTIVE IN CURRENT BUILD
+// backend/src/utils/otp.ts (Future SMS Provider Integration)
+
+interface Msg91OtpResponse {
+  type: string;
+  message: string;
+}
+
+export async function sendOtp(phone: string, code: string): Promise<void> {
+  if (env.OTP_MODE === "sms") {
+    const authKey = process.env.MSG91_AUTH_KEY;
+    const templateId = process.env.MSG91_OTP_TEMPLATE_ID;
+
+    if (!authKey || !templateId) {
+      throw new Error("MSG91_AUTH_KEY and MSG91_OTP_TEMPLATE_ID must be set when OTP_MODE=sms");
+    }
+
+    // Format phone to standard E.164 without leading plus for MSG91 (e.g. 919876543210)
+    const formattedMobile = phone.replace(/^\+/, "");
+
+    const response = await fetch("https://control.msg91.com/api/v5/otp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        authkey: authKey
+      },
+      body: JSON.stringify({
+        template_id: templateId,
+        mobile: formattedMobile,
+        otp: code
+      })
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`MSG91 API error (${response.status}): ${errorText}`);
+    }
+
+    const data = (await response.json()) as Msg91OtpResponse;
+    if (data.type === "error") {
+      throw new Error(`MSG91 error: ${data.message}`);
+    }
+    return;
+  }
+
+  // Fallback / default: console output in non-production environments
+  if (env.NODE_ENV !== "production") {
+    console.info(
+      `[DEV MODE — replace with real MSG91 SMS send before production] OTP for phone ${phone}: ${code}`
+    );
+  }
+}
+```
+
+---
+
 # 🔐 Security Model
 
 RakshaSetu is built around several layers of security:

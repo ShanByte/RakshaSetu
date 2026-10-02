@@ -1,8 +1,9 @@
 import type { Request, Response } from "express";
 import { z } from "zod";
+import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../errors/app-error.js";
-import { createOtp, hashOtp } from "../utils/otp.js";
+import { createOtp, hashOtp, sendOtp } from "../utils/otp.js";
 
 const userIdSchema = z.object({ id: z.string().cuid() });
 const decisionSchema = z.object({ decision: z.enum(["APPROVE", "REJECT"]) }).strict();
@@ -38,6 +39,8 @@ export async function reviewVerificationRequest(request: Request, response: Resp
   const otpHash = generatedOtp ? await hashOtp(generatedOtp) : null;
   const otpExpiresAt = generatedOtp ? new Date(Date.now() + OTP_EXPIRY_MS) : null;
 
+  let targetPhone: string | null = null;
+
   await prisma.$transaction(async (transaction) => {
     const user = await transaction.user.findUnique({ where: { id } });
     if (!user) {
@@ -46,6 +49,8 @@ export async function reviewVerificationRequest(request: Request, response: Resp
     if (user.status !== "PENDING") {
       throw new AppError(409, "VERIFICATION_ALREADY_REVIEWED", "This user has already been reviewed");
     }
+
+    targetPhone = user.phone;
 
     const verificationRequest = await transaction.verificationRequest.findFirst({
       where: { userId: id, decision: null },
@@ -78,13 +83,12 @@ export async function reviewVerificationRequest(request: Request, response: Resp
     });
   });
 
-  if (generatedOtp && process.env.NODE_ENV !== "production") {
-    console.info(
-      `[DEV MODE — replace with real MSG91 SMS send before production] Approval OTP for user ${id}: ${generatedOtp}`
-    );
+  if (generatedOtp && targetPhone) {
+    await sendOtp(targetPhone, generatedOtp);
   }
 
   response.status(200).json({
-    message: decision === "APPROVE" ? "User approved" : "User rejected"
+    message: decision === "APPROVE" ? "User approved" : "User rejected",
+    ...(decision === "APPROVE" && generatedOtp && env.NODE_ENV === "development" ? { devOtp: generatedOtp } : {})
   });
 }
