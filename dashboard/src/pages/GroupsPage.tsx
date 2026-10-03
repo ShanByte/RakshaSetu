@@ -6,9 +6,9 @@ import {
   removeGroupMember,
   getGroupMemberKey,
 } from '../api/groups.api';
-import { Group } from '../types';
+import { getApprovedUsers } from '../api/admin.api';
+import { Group, ApprovedUser } from '../types';
 import { Modal } from '../components/Modal';
-import { ConfirmModal } from '../components/ConfirmModal';
 import {
   Users,
   Plus,
@@ -37,19 +37,32 @@ export const GroupsPage: React.FC = () => {
   const [newGroupDefaultKey, setNewGroupDefaultKey] = useState('');
   const [isSubmittingGroup, setIsSubmittingGroup] = useState(false);
 
-  // Add Member Modal State (Clarification #2)
+  // Approved Users
+  const [approvedUsers, setApprovedUsers] = useState<ApprovedUser[]>([]);
+  const [isManualUserEntry, setIsManualUserEntry] = useState(false);
+
+  // Add Member Modal State
   const [addMemberModalOpen, setAddMemberModalOpen] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState<Group | null>(null);
   const [memberUserId, setMemberUserId] = useState('');
   const [memberWrappedKey, setMemberWrappedKey] = useState('');
   const [isSubmittingMember, setIsSubmittingMember] = useState(false);
 
-  // Remove Member Confirm Modal
-  const [removeModalOpen, setRemoveModalOpen] = useState(false);
-  const [memberToRemove, setMemberToRemove] = useState<{ group: Group; userId: string } | null>(null);
+  // Remove Member In-App Modal State (replaces window.prompt)
+  const [removeMemberModalOpen, setRemoveMemberModalOpen] = useState(false);
+  const [selectedGroupForRemoval, setSelectedGroupForRemoval] = useState<Group | null>(null);
+  const [removalUserId, setRemovalUserId] = useState('');
+  const [isManualRemovalUser, setIsManualRemovalUser] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
 
-  // Inspect Key Modal (Clarification #1)
+  // Inspect Key In-App Prompt Modal State (replaces window.prompt)
+  const [inspectKeyPromptModalOpen, setInspectKeyPromptModalOpen] = useState(false);
+  const [selectedGroupForInspect, setSelectedGroupForInspect] = useState<Group | null>(null);
+  const [inspectUserId, setInspectUserId] = useState('');
+  const [isManualInspectUser, setIsManualInspectUser] = useState(false);
+  const [isInspectingKey, setIsInspectingKey] = useState(false);
+
+  // Inspect Key Result Modal
   const [keyModalOpen, setKeyModalOpen] = useState(false);
   const [inspectedKeyData, setInspectedKeyData] = useState<{
     groupId: string;
@@ -71,8 +84,18 @@ export const GroupsPage: React.FC = () => {
     }
   };
 
+  const fetchApprovedUsers = async () => {
+    try {
+      const users = await getApprovedUsers();
+      setApprovedUsers(users);
+    } catch {
+      // Non-blocking
+    }
+  };
+
   useEffect(() => {
     fetchGroups();
+    fetchApprovedUsers();
   }, []);
 
   const handleCreateGroup = async (e: React.FormEvent) => {
@@ -103,8 +126,8 @@ export const GroupsPage: React.FC = () => {
 
   const handleOpenAddMember = (group: Group) => {
     setSelectedGroup(group);
-    setMemberUserId('');
-    // Pre-fill with a valid Base64 dummy key for ease of testing
+    setMemberUserId(approvedUsers.length > 0 ? approvedUsers[0].id : '');
+    setIsManualUserEntry(approvedUsers.length === 0);
     setMemberWrappedKey('');
     setAddMemberModalOpen(true);
   };
@@ -141,19 +164,28 @@ export const GroupsPage: React.FC = () => {
     }
   };
 
-  const handleConfirmRemoveMember = async () => {
-    if (!memberToRemove) return;
+  const handleOpenRemoveMember = (group: Group) => {
+    setSelectedGroupForRemoval(group);
+    setRemovalUserId(approvedUsers.length > 0 ? approvedUsers[0].id : '');
+    setIsManualRemovalUser(approvedUsers.length === 0);
+    setRemoveMemberModalOpen(true);
+  };
+
+  const handleSubmitRemoveMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedGroupForRemoval || !removalUserId.trim()) return;
     setIsRemoving(true);
     setNotification(null);
 
     try {
-      await removeGroupMember(memberToRemove.group.id, memberToRemove.userId);
+      await removeGroupMember(selectedGroupForRemoval.id, removalUserId.trim());
       setNotification({
         type: 'success',
-        message: `Member ${memberToRemove.userId} removed from "${memberToRemove.group.name}".`,
+        message: `Member ${removalUserId.trim()} removed from "${selectedGroupForRemoval.name}".`,
       });
-      setRemoveModalOpen(false);
-      setMemberToRemove(null);
+      setRemoveMemberModalOpen(false);
+      setSelectedGroupForRemoval(null);
+      setRemovalUserId('');
       await fetchGroups();
     } catch (err: any) {
       setNotification({
@@ -162,6 +194,27 @@ export const GroupsPage: React.FC = () => {
       });
     } finally {
       setIsRemoving(false);
+    }
+  };
+
+  const handleOpenInspectKeyPrompt = (group: Group) => {
+    setSelectedGroupForInspect(group);
+    setInspectUserId(approvedUsers.length > 0 ? approvedUsers[0].id : '');
+    setIsManualInspectUser(approvedUsers.length === 0);
+    setInspectKeyPromptModalOpen(true);
+  };
+
+  const handleSubmitInspectKeyPrompt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedGroupForInspect || !inspectUserId.trim()) return;
+    setIsInspectingKey(true);
+    setNotification(null);
+
+    try {
+      await handleInspectKey(selectedGroupForInspect.id, inspectUserId.trim());
+      setInspectKeyPromptModalOpen(false);
+    } finally {
+      setIsInspectingKey(false);
     }
   };
 
@@ -323,25 +376,14 @@ export const GroupsPage: React.FC = () => {
                   Add Member
                 </button>
                 <button
-                  onClick={() => {
-                    const uid = prompt(`Enter User ID to remove from "${group.name}":`);
-                    if (uid && uid.trim()) {
-                      setMemberToRemove({ group, userId: uid.trim() });
-                      setRemoveModalOpen(true);
-                    }
-                  }}
+                  onClick={() => handleOpenRemoveMember(group)}
                   className="p-1.5 text-slate-400 hover:text-red-400 hover:bg-red-950/40 rounded-lg border border-slate-800 hover:border-red-800/60 transition-colors"
                   title="Remove member from group"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
                 <button
-                  onClick={() => {
-                    const uid = prompt(`Enter Member User ID to inspect key for "${group.name}":`);
-                    if (uid && uid.trim()) {
-                      handleInspectKey(group.id, uid.trim());
-                    }
-                  }}
+                  onClick={() => handleOpenInspectKeyPrompt(group)}
                   className="p-1.5 text-slate-400 hover:text-amber-400 hover:bg-amber-950/40 rounded-lg border border-slate-800 hover:border-amber-800/60 transition-colors"
                   title="Inspect Wrapped Group Key (GET /groups/:id/members/:userId/key)"
                 >
@@ -375,7 +417,7 @@ export const GroupsPage: React.FC = () => {
           <div>
             <div className="flex justify-between items-center">
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Default Wrapped Group Key (Optional Base64)
+                Default Group Key (Optional Demo Base64)
               </label>
               <button
                 type="button"
@@ -384,7 +426,7 @@ export const GroupsPage: React.FC = () => {
                 }}
                 className="text-xs text-blue-400 hover:text-blue-300 font-medium"
               >
-                Generate Test Key
+                Generate Demo Key
               </button>
             </div>
             <textarea
@@ -395,7 +437,7 @@ export const GroupsPage: React.FC = () => {
               className="mt-1.5 block w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             <p className="mt-1 text-[11px] text-slate-500">
-              Optional fallback group key encoded in Base64 format.
+              Optional fallback group key encoded in Base64 format (demo placeholder).
             </p>
           </div>
 
@@ -418,7 +460,7 @@ export const GroupsPage: React.FC = () => {
         </form>
       </Modal>
 
-      {/* Modal: Add Member (Clarification #2) */}
+      {/* Modal: Add Member */}
       <Modal
         isOpen={addMemberModalOpen}
         onClose={() => setAddMemberModalOpen(false)}
@@ -426,33 +468,65 @@ export const GroupsPage: React.FC = () => {
       >
         <form onSubmit={handleAddMember} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
-              User CUID (Approved Personnel)
-            </label>
-            <input
-              type="text"
-              required
-              value={memberUserId}
-              onChange={(e) => setMemberUserId(e.target.value)}
-              placeholder="e.g. cmuodiari0001pa1gta6x7hok"
-              className="mt-1.5 block w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
+                Approved Personnel
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsManualUserEntry(!isManualUserEntry);
+                  if (isManualUserEntry && approvedUsers.length > 0) {
+                    setMemberUserId(approvedUsers[0].id);
+                  }
+                }}
+                className="text-xs text-blue-400 hover:text-blue-300 font-medium"
+              >
+                {isManualUserEntry ? 'Select from list' : 'Enter custom CUID'}
+              </button>
+            </div>
+            {!isManualUserEntry && approvedUsers.length > 0 ? (
+              <select
+                value={memberUserId}
+                onChange={(e) => setMemberUserId(e.target.value)}
+                className="block w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                {approvedUsers.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name} {u.servicePpoId ? `(PPO: ${u.servicePpoId})` : `(${u.phone})`}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                required
+                value={memberUserId}
+                onChange={(e) => setMemberUserId(e.target.value)}
+                placeholder="e.g. cmuodiari0001pa1gta6x7hok"
+                className="block w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            )}
             <p className="mt-1 text-[11px] text-slate-400">
-              User must be in APPROVED state in the database.
+              {isManualUserEntry
+                ? 'User must be in APPROVED state in the database.'
+                : memberUserId
+                ? `CUID: ${memberUserId}`
+                : 'Select an approved user from the registry.'}
             </p>
           </div>
 
           <div>
             <div className="flex items-center justify-between">
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Wrapped Group Key (Base64)
+                Demo Placeholder Key (Base64)
               </label>
               <button
                 type="button"
                 onClick={handleInsertDummyKey}
                 className="text-xs text-blue-400 hover:text-blue-300 font-semibold"
               >
-                Insert Test Key (Base64)
+                Insert Demo Key (Base64)
               </button>
             </div>
             <textarea
@@ -464,7 +538,7 @@ export const GroupsPage: React.FC = () => {
               className="mt-1.5 block w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             <p className="mt-1 text-[11px] text-slate-400">
-              Accepts any valid Base64 string. In production, this is encrypted by the admin's device with the recipient's public identity key.
+              Accepts any valid Base64 string. In demo mode, this is a placeholder wrapped key. In production, this will be encrypted on-device via the Signal Protocol.
             </p>
           </div>
 
@@ -487,25 +561,167 @@ export const GroupsPage: React.FC = () => {
         </form>
       </Modal>
 
-      {/* Modal: Confirm Member Removal */}
-      <ConfirmModal
-        isOpen={removeModalOpen}
-        title="Confirm Member Revocation"
-        message={
-          memberToRemove
-            ? `Are you sure you want to revoke membership for User "${memberToRemove.userId}" from group "${memberToRemove.group.name}"? This action will immediately invalidate their group access and log an audit trail.`
-            : ''
-        }
-        confirmLabel="Remove Member"
-        cancelLabel="Cancel"
-        isDestructive={true}
-        isLoading={isRemoving}
-        onConfirm={handleConfirmRemoveMember}
-        onCancel={() => {
-          setRemoveModalOpen(false);
-          setMemberToRemove(null);
+      {/* Modal: Remove Member Form (replaces window.prompt) */}
+      <Modal
+        isOpen={removeMemberModalOpen}
+        onClose={() => {
+          setRemoveMemberModalOpen(false);
+          setSelectedGroupForRemoval(null);
         }}
-      />
+        title={`Remove Member: ${selectedGroupForRemoval?.name || ''}`}
+      >
+        <form onSubmit={handleSubmitRemoveMember} className="space-y-4">
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
+                Personnel to Remove
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsManualRemovalUser(!isManualRemovalUser);
+                  if (isManualRemovalUser && approvedUsers.length > 0) {
+                    setRemovalUserId(approvedUsers[0].id);
+                  }
+                }}
+                className="text-xs text-blue-400 hover:text-blue-300 font-medium"
+              >
+                {isManualRemovalUser ? 'Select from list' : 'Enter custom CUID'}
+              </button>
+            </div>
+            {!isManualRemovalUser && approvedUsers.length > 0 ? (
+              <select
+                value={removalUserId}
+                onChange={(e) => setRemovalUserId(e.target.value)}
+                className="block w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+              >
+                {approvedUsers.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name} {u.servicePpoId ? `(PPO: ${u.servicePpoId})` : `(${u.phone})`}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                required
+                value={removalUserId}
+                onChange={(e) => setRemovalUserId(e.target.value)}
+                placeholder="e.g. cmuodiari0001pa1gta6x7hok"
+                className="block w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
+              />
+            )}
+            <p className="mt-1 text-[11px] text-slate-400">
+              {removalUserId ? `Target CUID: ${removalUserId}` : 'Select or enter the member CUID to revoke.'}
+            </p>
+          </div>
+
+          <div className="p-3 bg-red-950/40 border border-red-900/50 rounded-lg text-xs text-red-200">
+            Revoking this member will immediately terminate their tactical group cryptographic access and write a permanent audit log entry.
+          </div>
+
+          <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
+            <button
+              type="button"
+              onClick={() => {
+                setRemoveMemberModalOpen(false);
+                setSelectedGroupForRemoval(null);
+              }}
+              className="px-4 py-2 text-sm text-slate-400 hover:text-slate-200"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isRemoving || !removalUserId.trim()}
+              className="px-4 py-2 text-sm font-semibold text-white bg-red-600 hover:bg-red-500 rounded-lg shadow-md disabled:opacity-50"
+            >
+              {isRemoving ? 'Revoking...' : 'Revoke Membership'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Inspect Key Prompt Form (replaces window.prompt) */}
+      <Modal
+        isOpen={inspectKeyPromptModalOpen}
+        onClose={() => {
+          setInspectKeyPromptModalOpen(false);
+          setSelectedGroupForInspect(null);
+        }}
+        title={`Inspect Member Key: ${selectedGroupForInspect?.name || ''}`}
+      >
+        <form onSubmit={handleSubmitInspectKeyPrompt} className="space-y-4">
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
+                Member Personnel
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsManualInspectUser(!isManualInspectUser);
+                  if (isManualInspectUser && approvedUsers.length > 0) {
+                    setInspectUserId(approvedUsers[0].id);
+                  }
+                }}
+                className="text-xs text-blue-400 hover:text-blue-300 font-medium"
+              >
+                {isManualInspectUser ? 'Select from list' : 'Enter custom CUID'}
+              </button>
+            </div>
+            {!isManualInspectUser && approvedUsers.length > 0 ? (
+              <select
+                value={inspectUserId}
+                onChange={(e) => setInspectUserId(e.target.value)}
+                className="block w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+              >
+                {approvedUsers.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name} {u.servicePpoId ? `(PPO: ${u.servicePpoId})` : `(${u.phone})`}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                required
+                value={inspectUserId}
+                onChange={(e) => setInspectUserId(e.target.value)}
+                placeholder="e.g. cmuodiari0001pa1gta6x7hok"
+                className="block w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            )}
+            <p className="mt-1 text-[11px] text-slate-400">
+              {inspectUserId ? `Target CUID: ${inspectUserId}` : 'Select or enter the member CUID to inspect key for.'}
+            </p>
+          </div>
+
+          <p className="text-xs text-slate-400">
+            Queries <span className="font-mono text-slate-300">GET /groups/:id/members/:userId/key</span> to inspect the member's wrapped cryptographic key.
+          </p>
+
+          <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
+            <button
+              type="button"
+              onClick={() => {
+                setInspectKeyPromptModalOpen(false);
+                setSelectedGroupForInspect(null);
+              }}
+              className="px-4 py-2 text-sm text-slate-400 hover:text-slate-200"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isInspectingKey || !inspectUserId.trim()}
+              className="px-4 py-2 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-500 rounded-lg shadow-md disabled:opacity-50"
+            >
+              {isInspectingKey ? 'Retrieving...' : 'Retrieve Key'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Modal: Inspect Member Key (Clarification #1) */}
       <Modal isOpen={keyModalOpen} onClose={() => setKeyModalOpen(false)} title="Inspect Wrapped Group Key">

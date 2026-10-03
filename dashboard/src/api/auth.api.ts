@@ -41,8 +41,13 @@ export async function login(phone: string, otp: string): Promise<LoginResponse> 
   return result.data;
 }
 
-export async function refreshToken(): Promise<{ accessToken: string }> {
-  const result = await apiFetch<{ accessToken: string }>('/refresh-token', {
+export interface RefreshTokenResponse {
+  accessToken: string;
+  user?: AuthUser;
+}
+
+export async function refreshToken(): Promise<RefreshTokenResponse> {
+  const result = await apiFetch<RefreshTokenResponse>('/refresh-token', {
     method: 'POST',
     skipAuth: true,
   });

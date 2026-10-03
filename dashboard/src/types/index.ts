@@ -17,6 +17,16 @@ export interface PendingUser {
   createdAt: string;
 }
 
+export interface ApprovedUser {
+  id: string;
+  servicePpoId: string;
+  name: string;
+  phone: string;
+  role: UserRole;
+  status: 'APPROVED';
+  createdAt: string;
+}
+
 export interface Group {
   id: string;
   name: string;

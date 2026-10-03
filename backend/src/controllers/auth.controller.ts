@@ -228,7 +228,15 @@ export async function refreshToken(request: Request, response: Response): Promis
     }
   );
 
-  response.status(200).json({ accessToken });
+  response.status(200).json({
+    accessToken,
+    user: {
+      id: storedToken.user.id,
+      name: storedToken.user.name,
+      phone: storedToken.user.phone,
+      role: storedToken.user.role
+    }
+  });
 }
 
 export async function logout(request: Request, response: Response): Promise<void> {

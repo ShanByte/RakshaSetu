@@ -26,6 +26,24 @@ export async function getVerificationQueue(_request: Request, response: Response
   response.status(200).json({ users });
 }
 
+export async function getApprovedUsers(_request: Request, response: Response): Promise<void> {
+  const users = await prisma.user.findMany({
+    where: { status: "APPROVED" },
+    select: {
+      id: true,
+      servicePpoId: true,
+      name: true,
+      phone: true,
+      role: true,
+      status: true,
+      createdAt: true
+    },
+    orderBy: { name: "asc" }
+  });
+
+  response.status(200).json({ users });
+}
+
 export async function reviewVerificationRequest(request: Request, response: Response): Promise<void> {
   const { id } = userIdSchema.parse(request.params);
   const { decision } = decisionSchema.parse(request.body);
