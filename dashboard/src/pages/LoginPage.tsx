@@ -230,7 +230,7 @@ export const LoginPage: React.FC = () => {
           ) : (
             <form onSubmit={handleLogin} className="space-y-6">
               {import.meta.env.DEV && Boolean(devOtp) && (
-                <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-mono shadow-lg shadow-amber-950/20">
+                <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-mono text-center shadow-lg shadow-amber-950/20">
                   <span className="text-amber-200 uppercase tracking-wide">DEMO OTP : </span>
                   <strong className="text-amber-100 tracking-widest text-sm font-bold">{devOtp}</strong>
                 </div>
