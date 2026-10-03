@@ -1,0 +1,113 @@
+erDiagram
+    users {
+        text id PK
+        text service_ppo_id UK
+        text name
+        text phone UK
+        UserStatus status
+        UserRole role
+        bytea public_identity_key
+        timestamp created_at
+    }
+
+    verification_requests {
+        text id PK
+        text user_id FK
+        timestamp submitted_at
+        text reviewed_by FK
+        VerificationDecision decision
+        text otp_hash
+        timestamp otp_expires_at
+    }
+
+    groups {
+        text id PK
+        text name
+        text created_by FK
+        bytea group_key_wrapped_default
+        timestamp created_at
+    }
+
+    group_members {
+        text group_id PK,FK
+        text user_id PK,FK
+        bytea wrapped_group_key
+        timestamp joined_at
+    }
+
+    messages {
+        text id PK
+        uuid client_msg_id
+        text sender_id FK
+        text group_id FK
+        text recipient_id FK
+        smallint msg_type
+        bigint sender_counter
+        bigint seq UK
+        text device_id
+        bytea ciphertext
+        bytea ratchet_header
+        timestamp sent_at
+        timestamp delivered_at
+    }
+
+    message_deliveries {
+        text message_id PK,FK
+        text recipient_id PK,FK
+        timestamp delivered_at
+    }
+
+    sender_counters {
+        text sender_id PK,FK
+        bigint last_counter
+    }
+
+    signed_prekeys {
+        text id PK
+        text user_id FK
+        int key_id
+        bytea public_key
+        bytea signature
+        timestamp created_at
+    }
+
+    one_time_prekeys {
+        text id PK
+        text user_id FK
+        int key_id
+        bytea public_key
+        timestamp created_at
+    }
+
+    refresh_tokens {
+        text id PK
+        text user_id FK
+        text token_hash UK
+        timestamp expires_at
+        timestamp revoked_at
+        timestamp created_at
+    }
+
+    audit_log {
+        text id PK
+        text actor_id FK
+        text action
+        text target_id
+        timestamp timestamp
+    }
+
+    users ||--o{ verification_requests : "submits"
+    users ||--o{ verification_requests : "reviews"
+    users ||--o{ groups : "creates"
+    users ||--o{ group_members : "belongs to"
+    groups ||--o{ group_members : "contains"
+    users ||--o{ messages : "sends"
+    users ||--o{ messages : "receives (1:1)"
+    groups ||--o{ messages : "contains"
+    messages ||--o{ message_deliveries : "fans out"
+    users ||--o{ message_deliveries : "receives delivery"
+    users ||--o| sender_counters : "maintains"
+    users ||--o{ signed_prekeys : "owns"
+    users ||--o{ one_time_prekeys : "owns"
+    users ||--o{ refresh_tokens : "holds"
+    users ||--o{ audit_log : "acts in"

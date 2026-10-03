@@ -1,0 +1,94 @@
+--- a/backend/prisma/schema.prisma
++++ b/backend/prisma/schema.prisma
+@@ -41,6 +41,10 @@
+   receivedMessages             Message[]             @relation("MessageRecipient")
+   auditEvents                  AuditLog[]
+   refreshTokens                RefreshToken[]
++  receivedDeliveries           MessageDelivery[]
++  senderCounter                SenderCounter?
++  signedPrekeys                SignedPrekey[]
++  oneTimePrekeys               OneTimePrekey[]
+ 
+   @@map("users")
+ }
+@@ -89,21 +93,77 @@
+ 
+ model Message {
+   id            String    @id @default(cuid())
++  clientMsgId   String    @map("client_msg_id") @db.Uuid
+   senderId      String    @map("sender_id")
+   groupId       String?   @map("group_id")
+   recipientId   String?   @map("recipient_id")
++  msgType       Int       @default(0) @map("msg_type") @db.SmallInt
++  senderCounter BigInt?   @map("sender_counter")
++  seq           BigInt    @unique @default(autoincrement())
++  deviceId      String?   @map("device_id")
+   ciphertext    Bytes
+   ratchetHeader Bytes     @map("ratchet_header")
+   sentAt        DateTime  @default(now()) @map("sent_at")
+   deliveredAt   DateTime? @map("delivered_at")
+ 
+-  sender    User   @relation("MessageSender", fields: [senderId], references: [id], onDelete: Restrict)
+-  group     Group? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+-  recipient User?  @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: SetNull)
++  sender     User              @relation("MessageSender", fields: [senderId], references: [id], onDelete: Restrict)
++  group      Group?            @relation(fields: [groupId], references: [id], onDelete: SetNull)
++  recipient  User?             @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: SetNull)
++  deliveries MessageDelivery[]
+ 
++  @@unique([senderId, clientMsgId])
++  @@index([seq])
+   @@map("messages")
+ }
+ 
++model MessageDelivery {
++  messageId   String    @map("message_id")
++  recipientId String    @map("recipient_id")
++  deliveredAt DateTime? @map("delivered_at")
++
++  message   Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
++  recipient User    @relation(fields: [recipientId], references: [id], onDelete: Cascade)
++
++  @@id([messageId, recipientId])
++  @@map("message_deliveries")
++}
++
++model SenderCounter {
++  senderId    String @id @map("sender_id")
++  lastCounter BigInt @map("last_counter")
++
++  sender User @relation(fields: [senderId], references: [id], onDelete: Cascade)
++
++  @@map("sender_counters")
++}
++
++model SignedPrekey {
++  id        String   @id @default(cuid())
++  userId    String   @map("user_id")
++  keyId     Int      @map("key_id")
++  publicKey Bytes    @map("public_key")
++  signature Bytes
++  createdAt DateTime @default(now()) @map("created_at")
++
++  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
++
++  @@unique([userId, keyId])
++  @@map("signed_prekeys")
++}
++
++model OneTimePrekey {
++  id        String   @id @default(cuid())
++  userId    String   @map("user_id")
++  keyId     Int      @map("key_id")
++  publicKey Bytes    @map("public_key")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
++
++  @@unique([userId, keyId])
++  @@map("one_time_prekeys")
++}
++
+ model AuditLog {
+   id        String   @id @default(cuid())
+   actorId   String   @map("actor_id")
