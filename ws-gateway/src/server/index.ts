@@ -1,12 +1,13 @@
-import { env } from "../config/env.js";
+import { loadEnv } from "../config/env.js";
 import { logger } from "../config/logger.js";
 import { createDatabasePool, verifySchemaConformance } from "../db/pool.js";
 import { createGatewayServer } from "./app.js";
 
 async function main(): Promise<void> {
+  const env = loadEnv();
   logger.info("Initializing RakshaSetu WebSocket Gateway...");
 
-  const pool = createDatabasePool(env.DATABASE_URL);
+  const pool = createDatabasePool(env.DATABASE_URL, env.DB_POOL_MAX);
 
   try {
     await verifySchemaConformance(pool);

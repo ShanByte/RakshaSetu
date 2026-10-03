@@ -1,4 +1,5 @@
 import http from "node:http";
+import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { WebSocket, WebSocketServer } from "ws";
 import { checkUserApproved, verifyJwtToken } from "../auth/jwt.js";
@@ -11,6 +12,7 @@ import {
   validateTargetAndMembership
 } from "../handlers/messages.js";
 import { connectionRegistry } from "./registry.js";
+import { PubSubCoordinator } from "./pubsub.js";
 import {
   authPayloadSchema,
   baseWsFrameSchema,
@@ -18,7 +20,6 @@ import {
   messageSendPayloadSchema,
   type AuthenticatedUser,
   type MessageAckPayload,
-  type MessageReceivePayload,
   type WsErrorCode,
   type WsFrame
 } from "../types/index.js";
@@ -26,6 +27,7 @@ import {
 export interface GatewayServer {
   httpServer: http.Server;
   wss: WebSocketServer;
+  pubsub: PubSubCoordinator;
   start: (port: number) => Promise<number>;
   stop: () => Promise<void>;
 }
@@ -63,7 +65,20 @@ export function sendErrorAndClose(
 
 const PRE_AUTH_MAX_BYTES = 4096; // 4KB maximum frame size before authentication
 
+function getClientIp(req: http.IncomingMessage, trustProxy: boolean): string {
+  if (trustProxy && req.headers["x-forwarded-for"]) {
+    const raw = req.headers["x-forwarded-for"];
+    const first = Array.isArray(raw) ? raw[0] : raw.split(",")[0];
+    return first.trim();
+  }
+  return req.socket.remoteAddress || "127.0.0.1";
+}
+
 export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewayServer {
+  const dbUrl = config.DATABASE_URL_TEST || config.DATABASE_URL;
+  const pubsub = new PubSubCoordinator(dbUrl, config, pool, connectionRegistry);
+  const preAuthSocketsByIp = new Map<string, Set<WebSocket>>();
+
   const httpServer = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -77,7 +92,6 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
 
   const wss = new WebSocketServer({
     server: httpServer,
-    // The library-level ceiling equals the maximum message size exactly
     maxPayload: config.MAX_PAYLOAD_BYTES,
     verifyClient: (info, callback) => {
       const origin = info.origin || info.req.headers.origin;
@@ -99,17 +113,72 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
   });
 
   wss.on("connection", (ws, req) => {
+    const clientIp = getClientIp(req, config.TRUST_PROXY);
+    let ipSet = preAuthSocketsByIp.get(clientIp);
+    if (!ipSet) {
+      ipSet = new Set<WebSocket>();
+      preAuthSocketsByIp.set(clientIp, ipSet);
+    }
+
+    // Pre-auth connection limit per IP
+    if (ipSet.size >= config.PRE_AUTH_MAX_SOCKETS_PER_IP) {
+      logger.warn({ ip: clientIp }, "Excess unauthenticated socket closed immediately");
+      ws.close(1008, "Too many unauthenticated sockets for this IP");
+      return;
+    }
+    ipSet.add(ws);
+
     let isAuthenticated = false;
     let currentUser: AuthenticatedUser | null = null;
     let isTerminated = false;
     let messageQueue = Promise.resolve();
+    let isAlive = true;
 
-    // Attach session termination helper to clear queue and prevent further processing
+    // Rate limiting state (token bucket)
+    let tokens = config.RATE_LIMIT_BURST;
+    let lastRefill = Date.now();
+    let violationTimestamps: number[] = [];
+
+    // Track active timers for leak-free cleanup
+    const socketTimers = new Set<NodeJS.Timeout>();
+    const addTimer = (t: NodeJS.Timeout) => {
+      socketTimers.add(t);
+      return t;
+    };
+    const clearAllTimers = () => {
+      for (const t of socketTimers) {
+        clearTimeout(t);
+        clearInterval(t as any);
+      }
+      socketTimers.clear();
+    };
+
+    // Attach session termination helper
     (ws as any).terminateSession = () => {
       isTerminated = true;
       ws.removeAllListeners("message");
       messageQueue = Promise.resolve();
+      clearAllTimers();
     };
+
+    (ws as any).pushedMessages = new Map<string, number>();
+
+    // Heartbeat: pong listener
+    ws.on("pong", () => {
+      isAlive = true;
+    });
+
+    // Heartbeat ping interval
+    const pingInterval = setInterval(() => {
+      if (!isAlive) {
+        logger.warn("WebSocket heartbeat missed pong; terminating connection");
+        ws.terminate();
+        return;
+      }
+      isAlive = false;
+      ws.ping();
+    }, config.PING_INTERVAL_MS);
+    addTimer(pingInterval as unknown as NodeJS.Timeout);
 
     // 5-second authentication timeout
     const authTimeout = setTimeout(() => {
@@ -118,6 +187,7 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
         sendErrorAndClose(ws, "Authentication timeout", "AUTH_TIMEOUT", 1008);
       }
     }, 5000);
+    addTimer(authTimeout);
 
     const handleMessage = async (data: any, isBinary: boolean) => {
       if (isTerminated || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) {
@@ -157,6 +227,28 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
 
       const frame = frameResult.data;
 
+      // Rate limit check on authenticated connections
+      if (isAuthenticated) {
+        const now = Date.now();
+        const elapsedSec = (now - lastRefill) / 1000;
+        tokens = Math.min(config.RATE_LIMIT_BURST, tokens + elapsedSec * config.RATE_LIMIT_PER_SEC);
+        lastRefill = now;
+
+        if (tokens < 1) {
+          violationTimestamps.push(now);
+          violationTimestamps = violationTimestamps.filter((t) => now - t <= 10000);
+          if (violationTimestamps.length >= 3) {
+            logger.warn({ userId: currentUser?.userId }, "Client exceeded rate limit 3 times in 10s; closing with 4005");
+            sendError(ws, "Too many rate limit violations", "RATE_LIMITED", frame.id);
+            ws.close(4005, "RATE_LIMITED");
+            return;
+          }
+          sendError(ws, "Rate limit exceeded", "RATE_LIMITED", frame.id);
+          return;
+        }
+        tokens -= 1;
+      }
+
       // 1. Auth Event
       if (frame.event === "auth") {
         if (isAuthenticated) {
@@ -195,23 +287,45 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
         isAuthenticated = true;
         currentUser = user;
         clearTimeout(authTimeout);
+        ipSet.delete(ws);
+
+        const connId = randomUUID();
+        (ws as any).connId = connId;
 
         // Register socket as online BEFORE draining backlog; supersede any older sockets
-        const superseded = connectionRegistry.register(user.userId, ws);
+        const superseded = connectionRegistry.register(user.userId, ws, connId);
         for (const oldWs of superseded) {
           (oldWs as any).terminateSession?.();
           sendErrorAndClose(oldWs, "Session superseded by new login", "SESSION_SUPERSEDED", 4001);
         }
-        logger.info({ userId: user.userId }, "User authenticated and registered online");
+        logger.info({ userId: user.userId, connId }, "User authenticated and registered online");
 
         sendFrame(ws, "auth:ok", { userId: user.userId }, frame.id);
 
-        // Broadcast presence update to co-members
+        // Notify other instances of session kick and presence
+        void pubsub.broadcastKick(user.userId, connId);
+        void pubsub.broadcastPresenceUpdate(user.userId, true);
         void connectionRegistry.broadcastPresence(pool, user.userId, true);
+
+        // Schedule token expiration closure at JWT exp
+        if (user.exp) {
+          const msUntilExp = user.exp * 1000 - Date.now();
+          if (msUntilExp <= 0) {
+            sendErrorAndClose(ws, "Authentication token expired", "AUTH_INVALID", 1008, frame.id);
+            return;
+          }
+          const expTimer = setTimeout(() => {
+            if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CLOSING) {
+              sendError(ws, "Authentication token expired", "TOKEN_EXPIRED");
+              ws.close(4003, "TOKEN_EXPIRED");
+            }
+          }, msUntilExp);
+          addTimer(expTimer);
+        }
 
         // Drain undelivered messages (delivered_at IS NULL, paged by seq)
         try {
-          await drainUndeliveredMessages(pool, user.userId, ws);
+          await drainUndeliveredMessages(pool, user.userId, ws, config.SEND_BUFFER_HIGH_WATER);
         } catch (drainErr) {
           logger.error({ drainErr, userId: user.userId }, "Error draining undelivered messages");
         }
@@ -219,37 +333,44 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
         return;
       }
 
-      // Any other event requires active authentication
+      // Reject unauthenticated requests for all other events
       if (!isAuthenticated || !currentUser) {
-        sendError(ws, "Authentication required", "AUTH_REQUIRED", frame.id);
+        sendErrorAndClose(ws, "Authentication required", "AUTH_REQUIRED", 1008, frame.id);
         return;
       }
 
       // 2. message:send Event
       if (frame.event === "message:send") {
-        const sendResult = messageSendPayloadSchema.safeParse(frame.payload);
-        if (!sendResult.success) {
-          sendError(ws, "Validation failed: invalid message payload", "VALIDATION_FAILED", frame.id);
+        const payloadParse = messageSendPayloadSchema.safeParse(frame.payload);
+        if (!payloadParse.success) {
+          sendError(ws, payloadParse.error.errors[0]?.message || "Validation failed", "VALIDATION_FAILED", frame.id);
           return;
         }
 
-        const payload = sendResult.data;
+        const payload = payloadParse.data;
 
-        // Target and membership check
-        const targetCheck = await validateTargetAndMembership(
-          pool,
-          currentUser.userId,
-          payload.groupId,
-          payload.recipientId
-        );
+        // Target validation
+        let targetCheck;
+        try {
+          targetCheck = await validateTargetAndMembership(
+            pool,
+            currentUser.userId,
+            payload.groupId,
+            payload.recipientId
+          );
+        } catch (targetErr) {
+          logger.error({ targetErr }, "Error validating target or membership");
+          sendError(ws, "Internal server error", "INTERNAL", frame.id);
+          return;
+        }
 
         if (targetCheck.error) {
-          sendError(ws, targetCheck.error, targetCheck.code!, frame.id);
+          sendError(ws, targetCheck.error, targetCheck.code || "VALIDATION_FAILED", frame.id);
           return;
         }
 
         try {
-          // Execute single atomic transaction
+          // Execute single atomic transaction (NOTIFY gw_msg is sent inside transaction before commit)
           const txRes = await executeSendMessageTransaction(pool, {
             clientMsgId: payload.id,
             senderId: currentUser.userId,
@@ -287,6 +408,7 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
           }
 
           // New message stored successfully: ACK sender first
+          // Delivery to online recipients is handled uniformly via the pg_notify('gw_msg') listener
           const ack: MessageAckPayload = {
             id: payload.id,
             status: "stored",
@@ -294,26 +416,6 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
             sentAt: txRes.sentAt!
           };
           sendFrame(ws, "message:ack", ack, frame.id);
-
-          // Fan-out to online recipients
-          const receivePayload: MessageReceivePayload = {
-            id: payload.id,
-            senderId: currentUser.userId,
-            groupId: payload.groupId || null,
-            msgType: payload.msgType,
-            counter: Number(payload.counter),
-            ciphertext: payload.ciphertext,
-            ratchetHeader: payload.ratchetHeader,
-            sentAt: txRes.sentAt!,
-            seq: txRes.seq!
-          };
-
-          for (const recId of targetCheck.recipientIds) {
-            const recSockets = connectionRegistry.getSocketsForUser(recId);
-            for (const recWs of recSockets) {
-              sendFrame(recWs, "message:receive", receivePayload);
-            }
-          }
         } catch (txErr) {
           logger.error({ txErr }, "Error executing message send transaction");
           sendError(ws, "Internal server error", "INTERNAL", frame.id);
@@ -336,6 +438,11 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
             // Unknown or foreign ids return VALIDATION_FAILED without revealing existence
             sendError(ws, "Invalid message identifier", "VALIDATION_FAILED", frame.id);
             return;
+          }
+
+          const pushedMap = (ws as any).pushedMessages as Map<string, number> | undefined;
+          if (pushedMap) {
+            pushedMap.delete(delResult.data.id);
           }
         } catch (dbErr) {
           logger.error({ dbErr }, "Error marking message delivered");
@@ -372,10 +479,12 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
     });
 
     ws.on("close", () => {
-      clearTimeout(authTimeout);
+      clearAllTimers();
+      ipSet.delete(ws);
       if (currentUser) {
         const wentOffline = connectionRegistry.unregister(currentUser.userId, ws);
         if (wentOffline) {
+          void pubsub.broadcastPresenceUpdate(currentUser.userId, false);
           void connectionRegistry.broadcastPresence(pool, currentUser.userId, false);
         }
       }
@@ -383,43 +492,49 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
 
     ws.on("error", (err) => {
       logger.error({ err }, "WebSocket client error");
-      clearTimeout(authTimeout);
+      clearAllTimers();
+      ipSet.delete(ws);
     });
   });
 
   return {
     httpServer,
     wss,
-    start: (port: number) => {
+    pubsub,
+    start: async (port: number) => {
+      await pubsub.start();
       return new Promise((resolve) => {
         httpServer.listen(port, () => {
           const address = httpServer.address();
           const actualPort = typeof address === "object" && address ? address.port : port;
-          logger.info({ port: actualPort }, "WebSocket Gateway listening");
+          logger.info({ port: actualPort, instanceId: config.INSTANCE_ID }, "WebSocket Gateway listening");
           resolve(actualPort);
         });
       });
     },
-    stop: () => {
-      return new Promise<void>((resolve, reject) => {
-        for (const client of wss.clients) {
-          try {
-            client.terminate();
-          } catch {}
-        }
-        wss.close((wsErr) => {
-          if (wsErr) {
-            logger.warn({ wsErr }, "Error closing WebSocket server");
+    stop: async () => {
+      // 1. Close active client sockets with close code 1001 (Going Away)
+      for (const client of wss.clients) {
+        try {
+          if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
+            client.close(1001, "Server shutting down");
           }
-          httpServer.close((httpErr) => {
-            if (httpErr) {
-              reject(httpErr);
-            } else {
-              resolve();
-            }
-          });
+        } catch {}
+      }
+
+      // 2. Stop accepting new connections
+      await new Promise<void>((resolve) => {
+        wss.close(() => resolve());
+      });
+      await new Promise<void>((resolve, reject) => {
+        httpServer.close((httpErr) => {
+          if (httpErr) reject(httpErr);
+          else resolve();
         });
       });
+
+      // 3. Stop pubsub coordinator and background intervals
+      await pubsub.stop();
     }
   };
 }
