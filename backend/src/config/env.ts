@@ -36,7 +36,7 @@ const environmentSchema = z.object({
 
 export const env = environmentSchema.parse({
   NODE_ENV: process.env.NODE_ENV || undefined,
-  PORT: process.env.PORT,
+  PORT: process.env.PORT || undefined,
   CORS_ORIGINS: process.env.CORS_ORIGINS,
   JWT_SECRET: process.env.JWT_SECRET,
   JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET,
