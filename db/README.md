@@ -52,25 +52,47 @@ This directory contains database schemas, migration proposals, performance bench
 ## Stage 5 Database Hardening & Security
 
 ### 1. Query Plan Analysis & Index Validation
-Representative scratch database benchmarking (10,000 users, 1,000 groups, 100,000 group memberships, and 200,000 messages) evaluated the two candidate indexes:
+Reproducible scratch database benchmarking (10,000 users, 1,000 groups, 100,000 group memberships, and 200,000 messages) was executed using [`db/scripts/benchmark-explain.sh`](scripts/benchmark-explain.sh). Full unedited PostgreSQL plan outputs are documented in [`db/benchmarks/query-plans.md`](benchmarks/query-plans.md).
 
 #### Candidate Index 1: `messages(client_msg_id)`
 - **SQL**: `CREATE INDEX CONCURRENTLY IF NOT EXISTS "messages_client_msg_id_idx" ON "messages" ("client_msg_id");`
 - **Query**: Lookups by `client_msg_id` in delivery receipt acknowledgment (`markMessageDelivered`):
   `SELECT id, delivered_at FROM messages WHERE client_msg_id = $1;`
 - **Measurements**:
-  - **Before (No Index)**: `Parallel Seq Scan on messages` (2 workers), cost `0.00..4846.67`, rows removed by filter = 200,000, **Execution Time: 6.276 ms**, Buffers: `shared hit=3805`.
-  - **After (With Index)**: `Index Scan using messages_client_msg_id_idx`, cost `0.42..8.44`, **Execution Time: 0.048 ms**, Buffers: `shared hit=1 read=3`.
-  - **Improvement**: **130x speedup**, buffer reads reduced by **99.9%** (3,805 blocks down to 4 blocks).
+  - **Before (No Index)**: `Parallel Seq Scan on messages` (2 workers), cost `0.00..5486.67`, rows removed by filter = 66,666/worker, **Execution Time: 6.503 ms**, Buffers: `shared hit=4445`.
+  - **After (With Index)**: `Index Scan using messages_client_msg_id_idx`, cost `0.42..8.44`, **Execution Time: 0.038 ms**, Buffers: `shared hit=1 read=3`.
+  - **Improvement**: **> 170x speedup**, buffer reads reduced by **99.9%** (4,445 blocks down to 4 blocks).
 
 #### Candidate Index 2: `group_members(user_id)`
 - **SQL**: `CREATE INDEX CONCURRENTLY IF NOT EXISTS "group_members_user_id_idx" ON "group_members" ("user_id");`
 - **Query**: Membership and presence lookups filtered on recipient/user (`user_id = $1`):
   `SELECT group_id FROM group_members WHERE user_id = $1;`
 - **Measurements**:
-  - **Before (Composite PK only `(group_id, user_id)`)**: Full `Seq Scan on group_members`, cost `0.00..2067.00`, rows removed by filter = 99,990, **Execution Time: 2.655 ms**, Buffers: `shared hit=817`.
-  - **After (With Index)**: `Bitmap Index Scan on group_members_user_id_idx` + `Bitmap Heap Scan`, cost `4.37..41.18`, **Execution Time: 0.072 ms**, Buffers: `shared hit=10 read=2`.
-  - **Improvement**: **36x speedup**, buffer reads reduced by **98.5%** (817 blocks down to 12 blocks).
+  - **Before (Composite PK only `(group_id, user_id)`)**: Full `Seq Scan on group_members`, cost `0.00..1986.00`, rows removed by filter = 99,990, **Execution Time: 2.587 ms**, Buffers: `shared hit=736`.
+  - **After (With Index)**: `Bitmap Index Scan on group_members_user_id_idx` + `Bitmap Heap Scan`, cost `4.37..41.00`, **Execution Time: 0.043 ms**, Buffers: `shared hit=8 read=2`.
+  - **Improvement**: **> 60x speedup**, buffer reads reduced by **98.6%** (736 blocks down to 10 blocks).
+
+#### Hot Path Execution Plans & Index Adequacy Analysis
+1. **Membership Verification (`group_members WHERE group_id = $1`)**:
+   - Plan: `Index Only Scan using group_members_pkey on group_members` (`Heap Fetches: 0`, Buffers: `shared hit=5`, 100 rows).
+   - Execution Time: **0.041 ms**.
+   - Assessment: Existing composite primary key `(group_id, user_id)` is **fully adequate**; group-leading lookups execute in sub-millisecond index-only time.
+2. **Undelivered Backlog Drain & Sweep (`message_deliveries WHERE recipient_id = $1 AND delivered_at IS NULL ...`)**:
+   - Plan: `Index Only Scan using message_deliveries_undelivered_idx` joined with `Index Scan using messages_pkey` (25 undelivered rows returned, inner lookup executed for each match).
+   - Execution Time: **0.108 ms** (Buffers: `shared hit=106`).
+   - Assessment: Existing partial index `message_deliveries_undelivered_idx` is **fully adequate**; eliminates scans over delivered historical messages and executes index-only filtering before fetching message details.
+3. **Message Send & Delivery Fan-out (`executeSendMessageTransaction`)**:
+   - Plan (verified inside rolled-back transaction):
+     - `messages` ON CONFLICT: Arbiter `messages_sender_id_client_msg_id_key`, Execution Time: **0.588 ms** (Buffers: `shared hit=62 read=1`).
+     - `sender_counters` monotonic update: Arbiter `sender_counters_pkey`, assigns higher counter value via `WHERE sender_counters.last_counter < EXCLUDED.last_counter`, Execution Time: **0.051 ms** (Buffers: `shared hit=19`).
+     - `message_deliveries` batch insert: Execution Time: **0.169 ms** (Buffers: `shared hit=42`).
+   - Total Transaction DML Time: **0.808 ms** (< 1.0 ms).
+   - Assessment: Existing unique constraints and primary keys provide fast point lookups; no additional write indexes required.
+
+#### Benchmark Limits & Scope
+- **Dataset Scale**: 10,000 users, 1,000 groups, 100,000 group memberships, and 200,000 messages represent medium-load batch staging; production latency will vary based on disk IOPS and buffer pool sizes.
+- **Execution Environment**: Measurements captured on local containerized PostgreSQL 16 over loopback (`127.0.0.1`). Full reproducer script is provided at [`db/scripts/benchmark-explain.sh`](scripts/benchmark-explain.sh) with preflight index collision protection.
+- **Container Isolation**: When reproducing, always launch PostgreSQL in an ephemeral container using a unique container identifier (e.g., `raksha-bench-$(date +%s)`) on an unused loopback port to prevent name collisions, and remove it immediately after testing.
 
 ---
 

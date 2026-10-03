@@ -87,7 +87,7 @@ export async function replayMigrations(databaseUrl: string): Promise<void> {
         DO $$
         BEGIN
           IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${targetRole}') THEN
-            CREATE ROLE ${targetRole} WITH LOGIN PASSWORD 'gateway_test_secret_pass';
+            CREATE ROLE ${targetRole} WITH LOGIN;
           END IF;
         END
         $$;
