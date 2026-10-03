@@ -31,14 +31,22 @@ const environmentSchema = z.object({
     }),
   JWT_SECRET: secretSchema("JWT_SECRET"),
   JWT_REFRESH_SECRET: secretSchema("JWT_REFRESH_SECRET"),
-  OTP_MODE: z.enum(["console", "sms"]).default("console")
+  OTP_MODE: z.enum(["console", "sms"]).default("console"),
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
+  RATE_LIMIT_OTP_MAX: z.coerce.number().int().positive().default(() => (process.env.NODE_ENV === "test" ? 100 : 3)),
+  RATE_LIMIT_LOGIN_MAX: z.coerce.number().int().positive().default(() => (process.env.NODE_ENV === "test" ? 100 : 5)),
+  RATE_LIMIT_REGISTER_MAX: z.coerce.number().int().positive().default(5)
 });
 
 export const env = environmentSchema.parse({
   NODE_ENV: process.env.NODE_ENV || undefined,
-  PORT: process.env.PORT,
+  PORT: process.env.PORT || undefined,
   CORS_ORIGINS: process.env.CORS_ORIGINS,
   JWT_SECRET: process.env.JWT_SECRET,
   JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET,
-  OTP_MODE: process.env.OTP_MODE || undefined
+  OTP_MODE: process.env.OTP_MODE || undefined,
+  RATE_LIMIT_WINDOW_MS: process.env.RATE_LIMIT_WINDOW_MS || undefined,
+  RATE_LIMIT_OTP_MAX: process.env.RATE_LIMIT_OTP_MAX || undefined,
+  RATE_LIMIT_LOGIN_MAX: process.env.RATE_LIMIT_LOGIN_MAX || undefined,
+  RATE_LIMIT_REGISTER_MAX: process.env.RATE_LIMIT_REGISTER_MAX || undefined
 });

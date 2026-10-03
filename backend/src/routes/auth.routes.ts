@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
+import { env } from "../config/env.js";
 import { login, logout, refreshToken, requestOtp } from "../controllers/auth.controller.js";
 import { register } from "../controllers/registration.controller.js";
 import { asyncHandler } from "../middleware/async-handler.js";
@@ -7,26 +8,27 @@ import { asyncHandler } from "../middleware/async-handler.js";
 export const authRouter = Router();
 
 const registerLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 5,
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  limit: env.RATE_LIMIT_REGISTER_MAX,
   standardHeaders: "draft-7",
   legacyHeaders: false,
   message: { error: "Too many registration attempts. Please try again later.", code: "RATE_LIMITED" }
 });
 
 const loginLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: process.env.NODE_ENV === "test" ? 100 : 5,
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  limit: env.RATE_LIMIT_LOGIN_MAX,
   standardHeaders: "draft-7",
   legacyHeaders: false,
   message: { error: "Too many login attempts. Please try again later.", code: "RATE_LIMITED" }
 });
 
 const requestOtpLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: process.env.NODE_ENV === "test" ? 100 : 3,
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  limit: env.RATE_LIMIT_OTP_MAX,
   standardHeaders: "draft-7",
   legacyHeaders: false,
+  keyGenerator: (req) => `${req.ip || "unknown"}_${typeof req.body === "object" && req.body && "phone" in req.body ? String(req.body.phone) : ""}`,
   message: { error: "Too many OTP requests. Please try again later.", code: "RATE_LIMITED" }
 });
 

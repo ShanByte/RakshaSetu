@@ -210,6 +210,19 @@ describe.sequential("Stage 4 Groups & Audit Log integration tests", () => {
       expect(response.status).toBe(400);
       expect(response.body.code).toBe("VALIDATION_ERROR");
     });
+
+    it("rejects group creation with invalid base64 groupKeyWrappedDefault with 400", async () => {
+      const response = await request(app)
+        .post("/groups")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({
+          name: "Invalid Base64 Group",
+          groupKeyWrappedDefault: "not-valid-base64!"
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.code).toBe("VALIDATION_ERROR");
+    });
   });
 
   describe("GET /groups", () => {
@@ -218,10 +231,10 @@ describe.sequential("Stage 4 Groups & Audit Log integration tests", () => {
       expect(response.status).toBe(401);
     });
 
-    it("allows any authenticated user to list groups with member counts", async () => {
+    it("allows admin to list all groups with member counts and wrapped keys", async () => {
       const response = await request(app)
         .get("/groups")
-        .set("Authorization", `Bearer ${regularToken1}`);
+        .set("Authorization", `Bearer ${adminToken}`);
 
       expect(response.status).toBe(200);
       expect(response.body.groups).toBeInstanceOf(Array);
@@ -231,6 +244,17 @@ describe.sequential("Stage 4 Groups & Audit Log integration tests", () => {
       expect(alpha).toBeDefined();
       expect(alpha.name).toBe("Alpha Squad");
       expect(alpha.memberCount).toBe(0);
+      expect(alpha).toHaveProperty("groupKeyWrappedDefault");
+    });
+
+    it("non-member USER gets no groups and no key field", async () => {
+      const response = await request(app)
+        .get("/groups")
+        .set("Authorization", `Bearer ${regularToken1}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.groups).toBeInstanceOf(Array);
+      expect(response.body.groups).toEqual([]);
     });
   });
 
@@ -258,6 +282,19 @@ describe.sequential("Stage 4 Groups & Audit Log integration tests", () => {
       expect(response.status).toBe(403);
     });
 
+    it("rejects adding member with invalid base64 wrappedGroupKey with 400", async () => {
+      const response = await request(app)
+        .post(`/groups/${testGroupId}/members`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({
+          userId: regularUser1.id,
+          wrappedGroupKey: "not-valid-base64!"
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.code).toBe("VALIDATION_ERROR");
+    });
+
     it("allows admin to add approved member with dummy base64 wrappedGroupKey", async () => {
       const response = await request(app)
         .post(`/groups/${testGroupId}/members`)
@@ -283,6 +320,29 @@ describe.sequential("Stage 4 Groups & Audit Log integration tests", () => {
         }
       });
       expect(audit).not.toBeNull();
+    });
+
+    it("member USER sees only own group", async () => {
+      const response = await request(app)
+        .get("/groups")
+        .set("Authorization", `Bearer ${regularToken1}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.groups).toBeInstanceOf(Array);
+      expect(response.body.groups).toHaveLength(1);
+      expect(response.body.groups[0].id).toBe(testGroupId);
+      expect(response.body.groups[0].name).toBe("Alpha Squad");
+      expect(response.body.groups[0].memberCount).toBe(1);
+      expect(response.body.groups[0]).not.toHaveProperty("groupKeyWrappedDefault");
+      expect("groupKeyWrappedDefault" in response.body.groups[0]).toBe(false);
+
+      // Verify non-member regularUser2 sees no groups and no key field
+      const response2 = await request(app)
+        .get("/groups")
+        .set("Authorization", `Bearer ${regularToken2}`);
+
+      expect(response2.status).toBe(200);
+      expect(response2.body.groups).toEqual([]);
     });
 
     it("returns 409 when adding an existing member", async () => {
