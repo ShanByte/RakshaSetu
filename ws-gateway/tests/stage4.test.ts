@@ -212,6 +212,57 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
     await srv.stop();
   });
 
+  it("3c. Pre-auth regression: closing authenticated socket A does not clear unauthenticated socket B tracking", async () => {
+    connectionRegistry.clearAll();
+    const envConfig = loadEnv({
+      DATABASE_URL_TEST: TEST_DB_URL,
+      JWT_SECRET: TEST_JWT_SECRET,
+      PRE_AUTH_MAX_SOCKETS_PER_IP: "2"
+    });
+    const srv = createGatewayServer(envConfig, pool);
+    const port = await srv.start(0);
+
+    const userId = "cuid_regress_ip_user";
+    await pool.query(
+      `INSERT INTO users (id, service_ppo_id, name, phone, status, role)
+       VALUES ($1, 'RG-01', 'Regress IP User', '+919999900099', 'APPROVED', 'USER')
+       ON CONFLICT (id) DO UPDATE SET status = 'APPROVED';`,
+      [userId]
+    );
+
+    // 1. Authenticate socket A
+    const wsA = new WebSocket(`ws://127.0.0.1:${port}`);
+    await new Promise((resolve) => wsA.once("open", resolve));
+    wsA.send(JSON.stringify({ v: 1, event: "auth", id: "auth-a", payload: { token: createTestToken(userId) } }));
+    await waitForMessage(wsA, (m) => m.event === "auth:ok");
+
+    // 2. Open unauthenticated socket B from the same IP
+    const wsB = new WebSocket(`ws://127.0.0.1:${port}`);
+    await new Promise((resolve) => wsB.once("open", resolve));
+
+    // 3. Close A
+    wsA.close();
+    await waitForClose(wsA);
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Assert preAuthSocketsCount is still 1 (socket B)
+    expect(srv.gatewayDiagnostics?.().preAuthSocketsCount).toBe(1);
+
+    // 4. Per-IP cap still counts B: one more unauthenticated socket is accepted
+    const wsC = new WebSocket(`ws://127.0.0.1:${port}`);
+    await new Promise((resolve) => wsC.once("open", resolve));
+    expect(srv.gatewayDiagnostics?.().preAuthSocketsCount).toBe(2);
+
+    // And a third unauthenticated socket is rejected (closed with 1008)
+    const wsD = new WebSocket(`ws://127.0.0.1:${port}`);
+    const closeD = await waitForClose(wsD);
+    expect(closeD.code).toBe(1008);
+
+    wsB.close();
+    wsC.close();
+    await srv.stop();
+  });
+
   it("4. Backpressure: live push skips if buffer full; sweep delivers once buffer clears", async () => {
     connectionRegistry.clearAll();
     const envConfig = loadEnv({
@@ -448,20 +499,58 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
     const envConfig = loadEnv({
       DATABASE_URL_TEST: TEST_DB_URL,
       JWT_SECRET: TEST_JWT_SECRET,
-      PRE_AUTH_MAX_SOCKETS_PER_IP: "2000"
+      PRE_AUTH_MAX_SOCKETS_PER_IP: "5" // Low value to assert per-IP pre-auth counter decrements properly
     });
     const srv = createGatewayServer(envConfig, pool);
     const port = await srv.start(0);
 
+    const testUserId = "cuid_leak_test_user";
+    await pool.query(
+      `INSERT INTO users (id, service_ppo_id, name, phone, status, role)
+       VALUES ($1, 'LEAK-01', 'Leak Test User', '+919999900088', 'APPROVED', 'USER')
+       ON CONFLICT (id) DO UPDATE SET status = 'APPROVED';`,
+      [testUserId]
+    );
+
+    const token = createTestToken(testUserId);
+
+    // Pass 1: 1000 authenticated cycles
     for (let i = 0; i < 1000; i++) {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+      await new Promise((resolve) => ws.once("open", resolve));
+      ws.send(JSON.stringify({ v: 1, event: "auth", id: `auth-${i}`, payload: { token } }));
+      await waitForMessage(ws, (m) => m.event === "auth:ok");
+      expect(connectionRegistry.getSocketsForUser(testUserId).length).toBe(1);
+      if (i < 5) {
+        expect(srv.gatewayDiagnostics?.().activeTimersCount).toBe(2);
+      }
+      ws.close();
+      await waitForClose(ws);
+    }
+
+    // Allow server-side close event loop tick to finish
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(connectionRegistry.getAllOnlineUserIds().length).toBe(0);
+    expect(connectionRegistry.getAllSockets().length).toBe(0);
+
+    const diag1 = srv.gatewayDiagnostics?.();
+    expect(diag1?.activeTimersCount).toBe(0);
+    expect(diag1?.preAuthSocketsCount).toBe(0);
+
+    // Pass 2: 200 unauthenticated cycles closed before 5s auth timeout
+    for (let i = 0; i < 200; i++) {
       const ws = new WebSocket(`ws://127.0.0.1:${port}`);
       await new Promise((resolve) => ws.once("open", resolve));
       ws.close();
       await waitForClose(ws);
     }
 
-    expect(connectionRegistry.getAllOnlineUserIds().length).toBe(0);
-    expect(connectionRegistry.getAllSockets().length).toBe(0);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const diag2 = srv.gatewayDiagnostics?.();
+    expect(diag2?.activeTimersCount).toBe(0);
+    expect(diag2?.preAuthSocketsCount).toBe(0);
 
     await srv.stop();
   });

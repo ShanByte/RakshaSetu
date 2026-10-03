@@ -30,6 +30,7 @@ export interface GatewayServer {
   pubsub: PubSubCoordinator;
   start: (port: number) => Promise<number>;
   stop: () => Promise<void>;
+  gatewayDiagnostics?: () => { activeTimersCount: number; preAuthSocketsCount: number };
 }
 
 export function sendFrame<T>(ws: WebSocket, event: string, payload: T, id?: string): void {
@@ -78,6 +79,18 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
   const dbUrl = config.DATABASE_URL_TEST || config.DATABASE_URL;
   const pubsub = new PubSubCoordinator(dbUrl, config, pool, connectionRegistry);
   const preAuthSocketsByIp = new Map<string, Set<WebSocket>>();
+  const activeConnectionTimers = new Set<NodeJS.Timeout>();
+
+  const getDiagnostics = () => {
+    let preAuthCount = 0;
+    for (const s of preAuthSocketsByIp.values()) {
+      preAuthCount += s.size;
+    }
+    return {
+      activeTimersCount: activeConnectionTimers.size,
+      preAuthSocketsCount: preAuthCount
+    };
+  };
 
   const httpServer = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/health") {
@@ -139,16 +152,31 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
     let lastRefill = Date.now();
     let violationTimestamps: number[] = [];
 
+    const removePreAuthSocket = () => {
+      ipSet.delete(ws);
+      if (preAuthSocketsByIp.get(clientIp) === ipSet && ipSet.size === 0) {
+        preAuthSocketsByIp.delete(clientIp);
+      }
+    };
+
     // Track active timers for leak-free cleanup
     const socketTimers = new Set<NodeJS.Timeout>();
     const addTimer = (t: NodeJS.Timeout) => {
       socketTimers.add(t);
+      activeConnectionTimers.add(t);
       return t;
+    };
+    const removeTimer = (t: NodeJS.Timeout) => {
+      clearTimeout(t);
+      clearInterval(t as any);
+      socketTimers.delete(t);
+      activeConnectionTimers.delete(t);
     };
     const clearAllTimers = () => {
       for (const t of socketTimers) {
         clearTimeout(t);
         clearInterval(t as any);
+        activeConnectionTimers.delete(t);
       }
       socketTimers.clear();
     };
@@ -159,6 +187,7 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
       ws.removeAllListeners("message");
       messageQueue = Promise.resolve();
       clearAllTimers();
+      removePreAuthSocket();
     };
 
     (ws as any).pushedMessages = new Map<string, number>();
@@ -286,8 +315,8 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
         // Authentication successful
         isAuthenticated = true;
         currentUser = user;
-        clearTimeout(authTimeout);
-        ipSet.delete(ws);
+        removeTimer(authTimeout);
+        removePreAuthSocket();
 
         const connId = randomUUID();
         (ws as any).connId = connId;
@@ -480,7 +509,7 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
 
     ws.on("close", () => {
       clearAllTimers();
-      ipSet.delete(ws);
+      removePreAuthSocket();
       if (currentUser) {
         const wentOffline = connectionRegistry.unregister(currentUser.userId, ws);
         if (wentOffline) {
@@ -493,7 +522,7 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
     ws.on("error", (err) => {
       logger.error({ err }, "WebSocket client error");
       clearAllTimers();
-      ipSet.delete(ws);
+      removePreAuthSocket();
     });
   });
 
@@ -535,6 +564,7 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
 
       // 3. Stop pubsub coordinator and background intervals
       await pubsub.stop();
-    }
+    },
+    gatewayDiagnostics: getDiagnostics
   };
 }
