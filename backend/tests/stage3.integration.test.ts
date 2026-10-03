@@ -1,5 +1,6 @@
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -315,6 +316,62 @@ describe.sequential("Stage 3 Login, Refresh Token, and Logout endpoints", () => 
       .send({ phone: "invalid" });
     expect(malformed.status).toBe(400);
     expect(malformed.body.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("SECURITY: asserts devOtp is strictly absent from both /request-otp and /admin/approve/:id response bodies when NODE_ENV is not development", async () => {
+    // 1. Assert devOtp is absent from /request-otp response
+    const otpRes = await request(app)
+      .post("/request-otp")
+      .send({ phone: approvedUserPhone });
+
+    expect(otpRes.status).toBe(200);
+    expect(otpRes.body).not.toHaveProperty("devOtp");
+    expect("devOtp" in otpRes.body).toBe(false);
+
+    // 2. Assert devOtp is absent from /admin/approve/:id response
+    const admin = await prisma.user.create({
+      data: {
+        servicePpoId: testServicePpoId(88),
+        name: "Security Admin Tester",
+        phone: testPhone(88),
+        status: "APPROVED",
+        role: "ADMIN"
+      }
+    });
+    createdUserIds.push(admin.id);
+
+    const adminToken = jwt.sign({ userId: admin.id, role: "ADMIN" }, jwtSecret, {
+      algorithm: "HS256",
+      audience: "raksha-setu-api",
+      issuer: "raksha-setu",
+      expiresIn: "15m"
+    });
+
+    const pendingUser = await prisma.user.create({
+      data: {
+        servicePpoId: testServicePpoId(89),
+        name: "Security Target User",
+        phone: testPhone(89),
+        status: "PENDING",
+        role: "USER"
+      }
+    });
+    createdUserIds.push(pendingUser.id);
+
+    await prisma.verificationRequest.create({
+      data: {
+        userId: pendingUser.id
+      }
+    });
+
+    const approveRes = await request(app)
+      .post(`/admin/approve/${pendingUser.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ decision: "APPROVE" });
+
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.body).not.toHaveProperty("devOtp");
+    expect("devOtp" in approveRes.body).toBe(false);
   });
 });
 

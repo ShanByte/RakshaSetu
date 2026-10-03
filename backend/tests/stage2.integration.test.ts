@@ -146,6 +146,8 @@ describe.sequential("Stage 2 registration and verification endpoints", () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ message: "User approved" });
+    expect(response.body).not.toHaveProperty("devOtp");
+    expect("devOtp" in response.body).toBe(false);
 
     const user = await prisma.user.findUniqueOrThrow({ where: { id: registeredUserId } });
     const verificationRequest = await prisma.verificationRequest.findFirstOrThrow({ where: { userId: registeredUserId } });

@@ -11,7 +11,7 @@ import {
   getRefreshTokenFromRequest,
   setRefreshTokenCookie
 } from "../utils/cookie.js";
-import { createOtp, hashOtp } from "../utils/otp.js";
+import { createOtp, hashOtp, sendOtp } from "../utils/otp.js";
 
 const phoneSchema = z
   .string()
@@ -77,14 +77,11 @@ export async function requestOtp(request: Request, response: Response): Promise<
     }
   });
 
-  if (env.NODE_ENV !== "production") {
-    console.info(
-      `[DEV MODE — replace with real MSG91 SMS send before production] Reissued OTP for phone ${phone}: ${otp}`
-    );
-  }
+  await sendOtp(phone, otp);
 
   response.status(200).json({
-    message: "If this phone number is registered and approved, an OTP has been sent."
+    message: "If this phone number is registered and approved, an OTP has been sent.",
+    ...(env.NODE_ENV === "development" ? { devOtp: otp } : {})
   });
 }
 

@@ -11,7 +11,7 @@ function secretSchema(name: string) {
         message: `${name} must contain at least 32 random bytes`
       })
       .default(() => {
-        if (process.env.NODE_ENV === "production") {
+        if ((process.env.NODE_ENV ?? "production") === "production") {
           throw new Error(`${name} must be set in production environment`);
         }
         return randomBytes(32).toString("base64");
@@ -20,7 +20,7 @@ function secretSchema(name: string) {
 }
 
 const environmentSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  NODE_ENV: z.enum(["development", "test", "production"]).default("production"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   CORS_ORIGINS: z
     .string()
@@ -30,13 +30,15 @@ const environmentSchema = z.object({
       message: "CORS_ORIGINS must contain explicit origins and cannot include *"
     }),
   JWT_SECRET: secretSchema("JWT_SECRET"),
-  JWT_REFRESH_SECRET: secretSchema("JWT_REFRESH_SECRET")
+  JWT_REFRESH_SECRET: secretSchema("JWT_REFRESH_SECRET"),
+  OTP_MODE: z.enum(["console", "sms"]).default("console")
 });
 
 export const env = environmentSchema.parse({
-  NODE_ENV: process.env.NODE_ENV,
+  NODE_ENV: process.env.NODE_ENV || undefined,
   PORT: process.env.PORT,
   CORS_ORIGINS: process.env.CORS_ORIGINS,
   JWT_SECRET: process.env.JWT_SECRET,
-  JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET
+  JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET,
+  OTP_MODE: process.env.OTP_MODE || undefined
 });
