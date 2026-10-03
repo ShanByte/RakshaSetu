@@ -5,7 +5,8 @@ import type { AuthenticatedUser } from "../types/index.js";
 
 const jwtClaimsSchema = z.object({
   userId: z.string().min(1),
-  role: z.enum(["ADMIN", "USER"])
+  role: z.enum(["ADMIN", "USER"]),
+  exp: z.number().optional()
 });
 
 export function verifyJwtToken(token: string, secret: string): AuthenticatedUser {
@@ -24,7 +25,8 @@ export function verifyJwtToken(token: string, secret: string): AuthenticatedUser
 
   return {
     userId: parsed.data.userId,
-    role: parsed.data.role
+    role: parsed.data.role,
+    exp: parsed.data.exp
   };
 }
 

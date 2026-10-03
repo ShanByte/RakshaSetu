@@ -176,6 +176,9 @@ export async function executeSendMessageTransaction(
       );
     }
 
+    // Call pg_notify('gw_msg', messageId) BEFORE COMMIT
+    await client.query("SELECT pg_notify('gw_msg', $1);", [messageId]);
+
     await client.query("COMMIT;");
 
     return {
@@ -198,25 +201,38 @@ export async function markMessageDelivered(
   clientMsgId: string
 ): Promise<boolean> {
   const updateDeliverySql = `
+    WITH target AS (
+      SELECT md.message_id
+      FROM message_deliveries md
+      JOIN messages m ON md.message_id = m.id
+      WHERE md.recipient_id = $1
+        AND md.delivered_at IS NULL
+        AND (
+          m.id = $2
+          OR (m.client_msg_id = (CASE WHEN $2 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN $2::uuid ELSE NULL END))
+        )
+      LIMIT 1
+    )
     UPDATE message_deliveries
     SET delivered_at = CURRENT_TIMESTAMP
     WHERE recipient_id = $1
-      AND delivered_at IS NULL
-      AND message_id = (SELECT id FROM messages WHERE client_msg_id = $2)
+      AND message_id IN (SELECT message_id FROM target)
     RETURNING message_id;
   `;
 
-  const res = await pool.query(updateDeliverySql, [recipientId, clientMsgId]);
+  const res = await pool.query<{ message_id: string }>(updateDeliverySql, [recipientId, clientMsgId]);
   if (res.rowCount === 0) {
     return false;
   }
 
-  // If 1:1 message, also update messages.delivered_at
+  const resolvedMessageId = res.rows[0].message_id;
+
+  // If 1:1 message, also update messages.delivered_at keyed by resolved message_id
   await pool.query(
     `UPDATE messages
      SET delivered_at = CURRENT_TIMESTAMP
-     WHERE client_msg_id = $1 AND recipient_id = $2 AND delivered_at IS NULL;`,
-    [clientMsgId, recipientId]
+     WHERE id = $1 AND recipient_id = $2 AND delivered_at IS NULL;`,
+    [resolvedMessageId, recipientId]
   );
 
   return true;
@@ -225,15 +241,30 @@ export async function markMessageDelivered(
 export async function drainUndeliveredMessages(
   pool: pg.Pool,
   recipientId: string,
-  ws: WebSocket
+  ws: WebSocket,
+  highWaterLimit = 131072
 ): Promise<void> {
   const pageSize = 100;
-  let offset = 0;
+  let lastSeq = "0";
   let hasMore = true;
 
   while (hasMore) {
+    // Backpressure: wait for buffer to drain before the next page
+    if (ws.bufferedAmount >= highWaterLimit) {
+      const start = Date.now();
+      while (ws.bufferedAmount >= highWaterLimit) {
+        if (Date.now() - start > 5000) {
+          sendFrame(ws, "error", { error: "Slow consumer buffer overflow", code: "SLOW_CONSUMER" });
+          ws.close(4002, "SLOW_CONSUMER");
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+
     const query = `
       SELECT
+        m.id AS message_id,
         m.client_msg_id AS id,
         m.sender_id,
         m.group_id,
@@ -249,11 +280,13 @@ export async function drainUndeliveredMessages(
       WHERE d.recipient_id = $1
         AND d.delivered_at IS NULL
         AND (m.group_id IS NULL OR gm.group_id IS NOT NULL)
+        AND m.seq > $2
       ORDER BY m.seq ASC
-      LIMIT $2 OFFSET $3;
+      LIMIT $3;
     `;
 
     const res = await pool.query<{
+      message_id: string;
       id: string;
       sender_id: string;
       group_id: string | null;
@@ -263,8 +296,13 @@ export async function drainUndeliveredMessages(
       ratchet_header: string;
       sent_at: Date;
       seq: string;
-    }>(query, [recipientId, pageSize, offset]);
+    }>(query, [recipientId, lastSeq, pageSize]);
 
+    if (res.rows.length === 0) {
+      break;
+    }
+
+    const now = Date.now();
     for (const row of res.rows) {
       const receivePayload: MessageReceivePayload = {
         id: row.id,
@@ -278,12 +316,18 @@ export async function drainUndeliveredMessages(
         seq: Number(row.seq)
       };
       sendFrame(ws, "message:receive", receivePayload);
+
+      const pushedMap = (ws as any).pushedMessages as Map<string, number> | undefined;
+      if (pushedMap) {
+        pushedMap.set(row.message_id, now);
+        pushedMap.set(row.id, now);
+      }
     }
+
+    lastSeq = res.rows[res.rows.length - 1].seq;
 
     if (res.rows.length < pageSize) {
       hasMore = false;
-    } else {
-      offset += pageSize;
     }
   }
 }

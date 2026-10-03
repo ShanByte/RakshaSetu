@@ -12,6 +12,9 @@ export const WsErrorCodes = [
   "COUNTER_REPLAY",
   "PAYLOAD_TOO_LARGE",
   "RATE_LIMITED",
+  "SLOW_CONSUMER",
+  "TOKEN_EXPIRED",
+  "ACCOUNT_DISABLED",
   "INTERNAL"
 ] as const;
 
@@ -45,6 +48,7 @@ export const baseWsFrameSchema = z.object({
 export interface AuthenticatedUser {
   userId: string;
   role: "ADMIN" | "USER";
+  exp?: number;
 }
 
 const base64Regex = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;

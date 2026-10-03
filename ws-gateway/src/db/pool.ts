@@ -9,10 +9,10 @@ types.setTypeParser(1114, (stringValue: string) => {
   return new Date(`${stringValue.replace(" ", "T")}Z`);
 });
 
-export function createDatabasePool(connectionString: string): pg.Pool {
+export function createDatabasePool(connectionString: string, maxConnections = 10): pg.Pool {
   const pool = new Pool({
     connectionString,
-    max: 20,
+    max: maxConnections,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 5000
   });

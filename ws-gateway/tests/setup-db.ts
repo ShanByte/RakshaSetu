@@ -40,7 +40,7 @@ export async function replayMigrations(databaseUrl: string): Promise<void> {
       path.join(repoRoot, "backend/prisma/migrations/20260930100000_add_verification_otp/migration.sql"),
       path.join(repoRoot, "backend/prisma/migrations/20260930110000_add_refresh_tokens/migration.sql"),
       path.join(repoRoot, "backend/prisma/migrations/20260930120000_make_group_key_nullable/migration.sql"),
-      path.join(repoRoot, "db/proposals/20261003000000_gateway_additive/migration.sql")
+      path.join(repoRoot, "backend/prisma/migrations/20261003000000_gateway_additive/migration.sql")
     ];
 
     for (const file of migrationFiles) {

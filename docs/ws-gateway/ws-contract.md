@@ -185,22 +185,39 @@ Client                                                  Server
 
 ---
 
-## 4. Error Code Reference
+## 4. Error and Close Code Reference
+
+### Application Error Codes (in `error` frame payload)
 
 | Code | HTTP Equivalent | Trigger Scenario |
 |---|---|---|
 | `AUTH_REQUIRED` | 401 | Frame received on unauthenticated connection. |
-| `AUTH_INVALID` | 401 | Invalid signature, issuer, audience, or expired JWT. |
+| `AUTH_INVALID` | 401 | Invalid signature, issuer, audience, or malformed JWT. |
 | `AUTH_TIMEOUT` | 408 | Client did not provide `auth` within 5 seconds. |
 | `USER_NOT_APPROVED` | 403 | User status is `PENDING` or `REJECTED`. |
-| `SESSION_SUPERSEDED` | Close 4001 | User authenticated on a new connection. Older socket is terminated with close code 4001. Clients **MUST NOT** auto-reconnect on 4001; show "Signed in elsewhere". |
+| `SESSION_SUPERSEDED` | Close 4001 | User authenticated on a new connection. Older socket is terminated with close code 4001. |
+| `SLOW_CONSUMER` | Close 4002 | Outbound send buffer exceeded high water mark. |
+| `TOKEN_EXPIRED` | Close 4003 | JWT token reached its expiration (`exp`). |
+| `ACCOUNT_DISABLED` | Close 4004 | User account status transitioned away from `APPROVED`. |
+| `RATE_LIMITED` | Close 4005 | Connection exceeded token-bucket rate limit (repeated violations). |
 | `VALIDATION_FAILED` | 400 | Zod envelope or schema parse failure. |
 | `NOT_A_MEMBER` | 403 | Sender is not in the target group (`group_members`). |
 | `RECIPIENT_NOT_FOUND` | 404 | 1:1 recipient does not exist or is not approved. |
 | `COUNTER_REPLAY` | 409 | Counter $\le$ highest counter recorded for sender. |
 | `PAYLOAD_TOO_LARGE` | 413 | WebSocket message exceeds maximum frame size. |
-| `RATE_LIMITED` | 429 | Connection exceeded token-bucket quota. |
 | `INTERNAL` | 500 | Database or internal server failure. |
+
+### WebSocket Close Codes & Client Reconnection Strategy
+
+| Close Code | Description | Client Action | Auto-Reconnect? |
+|---|---|---|---|
+| `1001` | Going Away (Server Graceful Shutdown) | Reconnect using exponential backoff + jitter. | **Yes** |
+| `4001` | Session Superseded | Show "Signed in elsewhere". Do NOT auto-reconnect. | **No** |
+| `4002` | Slow Consumer (Backpressure Exceeded) | Wait short delay to allow buffer to drain, then reconnect. | **Yes** (after delay) |
+| `4003` | Token Expired | Refresh access token via REST `/auth/refresh`, then reconnect with new token. | **Yes** (after token refresh) |
+| `4004` | Account Disabled / Rejected | Show account disabled / suspended message. Do NOT auto-reconnect. | **No** |
+| `4005` | Rate Limited (Banned) | Back off significantly before attempting reconnect. | **Yes** (delayed backoff) |
+| `1006` / abnormal | Transport Drop / Heartbeat Failure | Reconnect using exponential backoff + jitter. | **Yes** |
 
 ---
 
@@ -219,3 +236,5 @@ Client                                                  Server
    If no row is updated/returned, the transaction aborts with `COUNTER_REPLAY`.
 3. **UTC Timestamps**: Timestamps are parsed and formatted as strict ISO-8601 UTC strings (`YYYY-MM-DDTHH:mm:ss.sssZ`).
 4. **Session Supersession (One Active Socket)**: Authenticating on a new connection immediately terminates and closes any prior socket of that user with close code `4001` and error frame `SESSION_SUPERSEDED`. Clients must display "Signed in elsewhere" and **MUST NOT** auto-reconnect on 4001 to prevent reconnection loops. A frame already mid-transaction when a new socket connects may still commit; the new socket must use a counter higher than the last acked one.
+5. **At-Least-Once Delivery**: The gateway delivers messages at-least-once via PostgreSQL `NOTIFY gw_msg` and periodic background backlog sweeps (`delivered_at IS NULL`). Clients **MUST** deduplicate incoming messages by message `id`.
+6. **Cross-Instance Supersession Edge Case**: In multi-instance deployments, cross-instance kicks are propagated via `gw_kick`. In the rare edge case where two connections for the same user authenticate on different gateway instances at the exact same millisecond, both instances may cross-kick each other, resulting in both connections closing. Clients handle this gracefully via standard backoff reconnects unless closed with code `4001` or `4004`.
