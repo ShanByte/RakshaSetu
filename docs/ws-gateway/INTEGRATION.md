@@ -22,7 +22,7 @@
   - `4002` (`SLOW_CONSUMER`): Backpressure limit reached (send buffer full). **Reconnect** after a short delay to allow client network buffers to clear.
   - `4003` (`TOKEN_EXPIRED`): The JWT access token expired. Client **MUST refresh** via REST `/auth/refresh` before **reconnecting** with the fresh token.
   - `4004` (`ACCOUNT_DISABLED`): Periodic background check found user is no longer `APPROVED` (e.g. `SUSPENDED` / `REJECTED`). **DO NOT reconnect**. Inform the user.
-  - `4005` (`RATE_LIMITED`): Repeated token-bucket limit violations. **Reconnect** after substantial backoff delay.
+  - `4005` (`RATE_LIMITED`): Repeated token-bucket limit violations. **Reconnect** after substantial backoff delay. Dropped `message:send` frames receive an error frame with the matching `id` and code `RATE_LIMITED`; dropped frames are **NOT** acked, and the client must resend the same `id` and monotonic `counter` in order before newer messages.
   - Abnormal Disconnect / `1006`: Transport dropped or missed heartbeat ping/pong. **Reconnect** with exponential backoff and jitter.
 - **Simultaneous Connect Edge Case (Multi-Instance)**:
   - If a user opens two connections to different gateway instances at the exact same millisecond, both instances may detect the duplicate and cross-kick each other with `gw_kick`. The client handles this gracefully via standard backoff reconnects unless closed with code `4001` or `4004`.

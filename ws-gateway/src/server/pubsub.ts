@@ -188,29 +188,33 @@ export class PubSubCoordinator {
     for (const row of res.rows) {
       const sockets = this.registry.getSocketsForUser(row.recipient_id);
       for (const ws of sockets) {
-        if (ws.bufferedAmount >= this.config.SEND_BUFFER_HIGH_WATER) {
-          logger.warn({ recipientId: row.recipient_id, buffered: ws.bufferedAmount }, "Backpressure: skipping live push");
-          continue; // skipped; sweep will deliver when buffer clears
-        }
+        try {
+          if (ws.bufferedAmount >= this.config.SEND_BUFFER_HIGH_WATER) {
+            logger.warn({ recipientId: row.recipient_id, buffered: ws.bufferedAmount }, "Backpressure: skipping live push");
+            continue; // skipped; sweep will deliver when buffer clears
+          }
 
-        const receivePayload: MessageReceivePayload = {
-          id: row.client_msg_id,
-          senderId: row.sender_id,
-          groupId: row.group_id,
-          msgType: row.msg_type,
-          counter: Number(row.sender_counter),
-          ciphertext: row.ciphertext,
-          ratchetHeader: row.ratchet_header,
-          sentAt: row.sent_at.toISOString(),
-          seq: Number(row.seq)
-        };
+          const receivePayload: MessageReceivePayload = {
+            id: row.client_msg_id,
+            senderId: row.sender_id,
+            groupId: row.group_id,
+            msgType: row.msg_type,
+            counter: Number(row.sender_counter),
+            ciphertext: row.ciphertext,
+            ratchetHeader: row.ratchet_header,
+            sentAt: row.sent_at.toISOString(),
+            seq: Number(row.seq)
+          };
 
-        sendFrame(ws, "message:receive", receivePayload);
+          sendFrame(ws, "message:receive", receivePayload);
 
-        const pushedMap = (ws as any).pushedMessages as Map<string, number> | undefined;
-        if (pushedMap) {
-          pushedMap.set(row.message_id, now);
-          pushedMap.set(row.client_msg_id, now);
+          const pushedMap = (ws as any).pushedMessages as Map<string, number> | undefined;
+          if (pushedMap) {
+            pushedMap.set(row.message_id, now);
+            pushedMap.set(row.client_msg_id, now);
+          }
+        } catch (pushErr) {
+          logger.error({ pushErr, recipientId: row.recipient_id }, "Error delivering message to recipient socket");
         }
       }
     }
@@ -254,12 +258,9 @@ export class PubSubCoordinator {
 
     const now = Date.now();
 
-    for (const userId of localOnlineUserIds) {
-      const sockets = this.registry.getSocketsForUser(userId);
-      if (sockets.length === 0) continue;
-
-      try {
-        const query = `
+    try {
+      const query = `
+        WITH ranked AS (
           SELECT
             d.recipient_id,
             m.id AS message_id,
@@ -271,33 +272,50 @@ export class PubSubCoordinator {
             encode(m.ciphertext, 'base64') AS ciphertext,
             encode(m.ratchet_header, 'base64') AS ratchet_header,
             m.sent_at,
-            m.seq
+            m.seq,
+            ROW_NUMBER() OVER (PARTITION BY d.recipient_id ORDER BY m.seq ASC) AS rn
           FROM message_deliveries d
           JOIN messages m ON d.message_id = m.id
           LEFT JOIN group_members gm ON gm.group_id = m.group_id AND gm.user_id = d.recipient_id
-          WHERE d.recipient_id = $1
+          WHERE d.recipient_id = ANY($1::text[])
             AND d.delivered_at IS NULL
             AND (m.group_id IS NULL OR gm.group_id IS NOT NULL)
-          ORDER BY m.seq ASC
-          LIMIT 50;
-        `;
+        )
+        SELECT
+          recipient_id,
+          message_id,
+          client_msg_id,
+          sender_id,
+          group_id,
+          msg_type,
+          sender_counter,
+          ciphertext,
+          ratchet_header,
+          sent_at,
+          seq
+        FROM ranked
+        WHERE rn <= 50
+        ORDER BY seq ASC;
+      `;
 
-        const res = await this.pool.query<{
-          recipient_id: string;
-          message_id: string;
-          client_msg_id: string;
-          sender_id: string;
-          group_id: string | null;
-          msg_type: number;
-          sender_counter: string;
-          ciphertext: string;
-          ratchet_header: string;
-          sent_at: Date;
-          seq: string;
-        }>(query, [userId]);
+      const res = await this.pool.query<{
+        recipient_id: string;
+        message_id: string;
+        client_msg_id: string;
+        sender_id: string;
+        group_id: string | null;
+        msg_type: number;
+        sender_counter: string;
+        ciphertext: string;
+        ratchet_header: string;
+        sent_at: Date;
+        seq: string;
+      }>(query, [localOnlineUserIds]);
 
-        for (const row of res.rows) {
-          for (const ws of sockets) {
+      for (const row of res.rows) {
+        const sockets = this.registry.getSocketsForUser(row.recipient_id);
+        for (const ws of sockets) {
+          try {
             const pushedMap = (ws as any).pushedMessages as Map<string, number> | undefined;
             const lastPushed = pushedMap?.get(row.message_id) || pushedMap?.get(row.client_msg_id);
 
@@ -328,11 +346,13 @@ export class PubSubCoordinator {
               pushedMap.set(row.message_id, now);
               pushedMap.set(row.client_msg_id, now);
             }
+          } catch (pushErr) {
+            logger.error({ pushErr, recipientId: row.recipient_id }, "Error sweeping message to socket");
           }
         }
-      } catch (err) {
-        logger.error({ err, userId }, "Error during undelivered message sweep");
       }
+    } catch (err) {
+      logger.error({ err }, "Error during undelivered message sweep");
     }
   }
 
