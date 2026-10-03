@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:mobile/features/dlp_demo/dlp_demo_page.dart';
 
 void main() {
   runApp(const RakshaSetuApp());
@@ -126,6 +127,23 @@ class _SecurityTestPageState extends State<SecurityTestPage> {
                 onPressed: _generateIdentity,
                 icon: const Icon(Icons.vpn_key_outlined),
                 label: const Text('Generate Identity'),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.indigo,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (context) => const DlpDemoPage(),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.shield),
+                label: const Text('Open DLP Security Demo'),
               ),
               const SizedBox(height: 24),
               Text(
