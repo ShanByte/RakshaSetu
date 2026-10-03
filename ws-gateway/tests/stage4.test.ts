@@ -443,16 +443,17 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
     await srv.stop();
   });
 
-  it("8. No registry/timer leak after 100 open/close cycles", async () => {
+  it("8. No registry/timer leak after 1000 open/close cycles", async () => {
     connectionRegistry.clearAll();
     const envConfig = loadEnv({
       DATABASE_URL_TEST: TEST_DB_URL,
-      JWT_SECRET: TEST_JWT_SECRET
+      JWT_SECRET: TEST_JWT_SECRET,
+      PRE_AUTH_MAX_SOCKETS_PER_IP: "2000"
     });
     const srv = createGatewayServer(envConfig, pool);
     const port = await srv.start(0);
 
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 1000; i++) {
       const ws = new WebSocket(`ws://127.0.0.1:${port}`);
       await new Promise((resolve) => ws.once("open", resolve));
       ws.close();
