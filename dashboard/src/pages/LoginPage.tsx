@@ -7,7 +7,7 @@ export const LoginPage: React.FC = () => {
   const { login, requestOtp, isAuthenticated } = useAuth();
   const navigate = useNavigate();
 
-  const [phone, setPhone] = useState('+919876543210');
+  const [phoneDigits, setPhoneDigits] = useState('');
   const [otp, setOtp] = useState('');
   const [step, setStep] = useState<'PHONE' | 'OTP'>('PHONE');
   const [devOtp, setDevOtp] = useState<string | null>(null);
@@ -20,9 +20,27 @@ export const LoginPage: React.FC = () => {
   const [retryCooldown, setRetryCooldown] = useState<number>(0);
   const [rateLimitPolicyInfo, setRateLimitPolicyInfo] = useState<string | null>(null);
 
+  const cleanPhoneInput = (val: string): string => {
+    let cleaned = val.replace(/[\s\-()]/g, '');
+    if (cleaned.startsWith('+91')) {
+      cleaned = cleaned.slice(3);
+    } else if (cleaned.startsWith('91') && cleaned.length > 10) {
+      cleaned = cleaned.slice(2);
+    } else if (cleaned.startsWith('0')) {
+      cleaned = cleaned.slice(1);
+    }
+    return cleaned.replace(/\D/g, '').slice(0, 10);
+  };
+
   useEffect(() => {
     if (isAuthenticated) {
       navigate('/verification-queue', { replace: true });
+    } else {
+      setStep('PHONE');
+      setPhoneDigits('');
+      setOtp('');
+      setDevOtp(null);
+      setError(null);
     }
   }, [isAuthenticated, navigate]);
 
@@ -43,12 +61,18 @@ export const LoginPage: React.FC = () => {
 
   const handleRequestOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (!/^[6-9]\d{9}$/.test(phoneDigits)) {
+      setError('Please enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.');
+      return;
+    }
     setError(null);
     setInfoMessage(null);
     setIsLoading(true);
 
+    const fullPhone = `+91${phoneDigits}`;
+
     try {
-      const res = await requestOtp(phone);
+      const res = await requestOtp(fullPhone);
       setInfoMessage(res.message);
       if (res.devOtp) {
         setDevOtp(res.devOtp);
@@ -67,7 +91,11 @@ export const LoginPage: React.FC = () => {
         setRateLimitPolicyInfo(`Policy: ${res.rateLimitPolicy}`);
       }
     } catch (err: any) {
-      setError(err.error || 'Failed to request OTP');
+      if (err.status === 429 || err.code === 'RATE_LIMITED') {
+        setError('Too many attempts. Try again in a few minutes.');
+      } else {
+        setError(err.error || 'Failed to request OTP');
+      }
       // If 429 RATE_LIMITED, read actual Retry-After from error
       if (err.retryAfterSeconds) {
         setRetryCooldown(err.retryAfterSeconds);
@@ -85,15 +113,21 @@ export const LoginPage: React.FC = () => {
     setError(null);
     setIsLoading(true);
 
+    const fullPhone = `+91${phoneDigits}`;
+
     try {
-      const user = await login(phone, otp);
+      const user = await login(fullPhone, otp);
       if (user.role !== 'ADMIN') {
         setError('Access Denied: Admin privileges required to access this dashboard.');
         return;
       }
       navigate('/verification-queue');
     } catch (err: any) {
-      setError(err.error || 'Authentication failed. Please verify your OTP.');
+      if (err.status === 429 || err.code === 'RATE_LIMITED') {
+        setError('Too many attempts. Try again in a few minutes.');
+      } else {
+        setError(err.error || 'Authentication failed. Please verify your OTP.');
+      }
       if (err.retryAfterSeconds) {
         setRetryCooldown(err.retryAfterSeconds);
       }
@@ -145,27 +179,31 @@ export const LoginPage: React.FC = () => {
             <form onSubmit={handleRequestOtp} className="space-y-6">
               <div>
                 <label htmlFor="phone" className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Officer Phone Number (E.164)
+                  Officer Mobile Number
                 </label>
-                <div className="mt-2 relative rounded-lg shadow-sm">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                    <Phone className="w-5 h-5" />
+                <div className="mt-2 relative flex rounded-lg shadow-sm">
+                  <div className="inline-flex items-center gap-1.5 px-3 rounded-l-lg border border-r-0 border-slate-700 bg-slate-800 text-slate-400 select-none text-sm font-mono font-semibold">
+                    <Phone className="w-4 h-4 text-slate-500" />
+                    <span>+91</span>
                   </div>
                   <input
                     id="phone"
                     name="phone"
                     type="tel"
+                    inputMode="numeric"
+                    autoComplete="off"
                     required
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+919876543210"
-                    pattern="^\+[1-9]\d{7,14}$"
-                    title="Phone must start with + and country code, e.g., +919876543210"
-                    className="block w-full pl-10 pr-3 py-2.5 bg-slate-800/80 border border-slate-700 rounded-lg text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm font-mono"
+                    maxLength={10}
+                    value={phoneDigits}
+                    onChange={(e) => setPhoneDigits(cleanPhoneInput(e.target.value))}
+                    placeholder="9876543210"
+                    pattern="^[6-9]\d{9}$"
+                    title="10-digit mobile number starting with 6, 7, 8, or 9"
+                    className="block w-full px-3 py-2.5 bg-slate-800/80 border border-slate-700 rounded-r-lg text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm font-mono tracking-wider"
                   />
                 </div>
                 <p className="mt-1.5 text-xs text-slate-400">
-                  Registered administrator number in approved HQ database.
+                  Enter your registered mobile number
                 </p>
               </div>
 
@@ -191,7 +229,7 @@ export const LoginPage: React.FC = () => {
             </form>
           ) : (
             <form onSubmit={handleLogin} className="space-y-6">
-              {import.meta.env.MODE !== 'production' && devOtp && (
+              {import.meta.env.DEV && Boolean(devOtp) && (
                 <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-mono flex items-center justify-between shadow-lg shadow-amber-950/20">
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
@@ -211,7 +249,12 @@ export const LoginPage: React.FC = () => {
                   </label>
                   <button
                     type="button"
-                    onClick={() => setStep('PHONE')}
+                    onClick={() => {
+                      setStep('PHONE');
+                      setOtp('');
+                      setDevOtp(null);
+                      setError(null);
+                    }}
                     className="text-xs text-blue-400 hover:text-blue-300 font-medium"
                   >
                     Change Number
@@ -235,7 +278,7 @@ export const LoginPage: React.FC = () => {
                   />
                 </div>
                 <div className="mt-2 flex items-center justify-between text-xs text-slate-400">
-                  <span>Target: <strong className="font-mono text-slate-300">{phone}</strong></span>
+                  <span>Target: <strong className="font-mono text-slate-300">{`+91XXXXXX${phoneDigits.slice(-4)}`}</strong></span>
                   {retryCooldown > 0 ? (
                     <span className="text-amber-400 flex items-center gap-1 font-mono">
                       <Clock className="w-3.5 h-3.5" />
@@ -256,7 +299,12 @@ export const LoginPage: React.FC = () => {
               <div className="flex gap-3">
                 <button
                   type="button"
-                  onClick={() => setStep('PHONE')}
+                  onClick={() => {
+                    setStep('PHONE');
+                    setOtp('');
+                    setDevOtp(null);
+                    setError(null);
+                  }}
                   className="w-1/3 py-2.5 px-3 border border-slate-700 rounded-lg text-sm font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 transition-colors"
                 >
                   Back
@@ -275,12 +323,6 @@ export const LoginPage: React.FC = () => {
               </div>
             </form>
           )}
-
-          <div className="mt-6 pt-4 border-t border-slate-800/80 text-center">
-            <span className="text-[11px] font-mono text-slate-500">
-              JWT Access: 15m (Memory) // Refresh: 7d (HttpOnly Cookie)
-            </span>
-          </div>
         </div>
       </div>
     </div>
