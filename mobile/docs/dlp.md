@@ -96,3 +96,39 @@ When personnel attempt to leak sensitive material by taking a photo of the phone
 | **3** | **iOS Screenshot Detection** | iOS | 1. Open Raksha-Setu DLP Demo.<br>2. Press `Side Button + Volume Up` (or `Home + Power`). | An in-app security alert banner appears: *"DLP Alert: Screenshot detected at HH:mm:ss"*. The screenshot detection counter increments in the DLP status dashboard. |
 | **4** | **iOS Screen Recording Shield** | iOS | 1. Open Raksha-Setu DLP Demo.<br>2. Swipe into Control Center and tap **Screen Recording**.<br>3. Return to the app. | The chat view is immediately hidden and replaced by the secure cover: *"Screen Recording Detected"*. Once recording is stopped from the status bar, chat content reappears. |
 | **5** | **Forensic Watermark Visibility** | Android & iOS | 1. Open Raksha-Setu DLP Demo on device.<br>2. Using an external camera or phone, photograph the screen from ~30-50 cm away.<br>3. Inspect the resulting photo. | The repeated watermark `RS-7K2Q9 · [Date Time]` is clearly legible across the chat bubbles in the captured photo. |
+
+---
+
+## Copy Prevention
+
+### Overview
+To protect sensitive operational communications against casual extraction and exfiltration, Raksha-Setu implements multi-layered copy prevention controls at the Flutter widget and application lifecycle layers:
+
+1. **`ProtectedText` (`lib/core/dlp/protected_text.dart`)**:
+   - Wraps sensitive message text in `SelectionContainer.disabled`.
+   - Prevents touch selection handles, drag selections, and long-press selection triggers within the UI.
+
+2. **`NoCopyTextField` (`lib/core/dlp/no_copy_text_field.dart`)**:
+   - Hardened input field used for composing messages with:
+     - `enableInteractiveSelection: false`: Suppresses text selection handles and selection gestures.
+     - `contextMenuBuilder`: Overridden to return an empty widget (`SizedBox.shrink`), eliminating Cut, Copy, Paste, and Share context menus.
+     - `enableSuggestions: false`: Disables OS suggestion caching.
+     - `autocorrect: false`: Prevents spelling correction services from storing words in operational lexicons.
+     - `enableIMEPersonalizedLearning: false`: Flags the input so compliant IMEs do not harvest input into user dictionaries.
+
+3. **`ClipboardGuard` (`lib/core/dlp/clipboard_guard.dart`)**:
+   - A `WidgetsBindingObserver` that monitors lifecycle changes and clears the system clipboard (`Clipboard.setData(const ClipboardData(text: ''))`) when the app transitions to `AppLifecycleState.paused`.
+   - **Scope & Integration Note**: `ClipboardGuard` currently runs only on the DLP demo page and must be started on the real chat screens later.
+
+### Security Limits & Threat Vectors
+These copy prevention controls provide defense-in-depth UI resistance; however, they do not claim to be unbreakable. The following inherent security limitations apply:
+
+- **Retyping (Manual Transcription)**: No software control can prevent a user from manually reading displayed text and typing it out on another device or physical notebook.
+- **Photographing ("Analog Hole")**: Optical capture of the physical device display using an external camera or smartphone bypasses software-level protections (mitigated post-incident by the forensic watermark).
+- **Screen Readers & Accessibility Services**: OS-level accessibility frameworks (e.g. TalkBack on Android, VoiceOver on iOS) read the semantic accessibility node tree to aid users, allowing accessibility services or malicious accessibility-permissioned apps to extract on-screen text.
+- **Rooted or Jailbroken Devices**: On devices where root or kernel access has been compromised, an attacker can attach debuggers (e.g. Frida), dump process memory, inspect the Flutter engine's render objects, or hook system compositor surfaces.
+- **Third-Party Keyboards**: Rogue or unvetted third-party input method editors (IMEs) may log raw keystrokes or ignore flags like `enableIMEPersonalizedLearning: false`.
+- **Clipboard Clearing Limitations on Newer Android Versions**:
+  - Starting in Android 10 (API level 29), background apps are restricted from reading or mutating the system clipboard unless they hold default input method or active accessibility status. As a result, clearing the clipboard on `AppLifecycleState.paused` is best-effort and may be denied or delayed by the platform.
+  - Furthermore, device vendor clipboard history managers (e.g. Samsung Clipboard, Gboard clipboard manager) or system clipboard history services retain previous clipboard items, meaning previously copied data may persist in OS-level history even after the active clipboard buffer is cleared.
+

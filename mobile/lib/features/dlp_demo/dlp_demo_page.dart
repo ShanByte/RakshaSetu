@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:mobile/core/dlp/clipboard_guard.dart';
 import 'package:mobile/core/dlp/dlp_service.dart';
+import 'package:mobile/core/dlp/no_copy_text_field.dart';
+import 'package:mobile/core/dlp/protected_text.dart';
 import 'package:mobile/core/dlp/watermark_overlay.dart';
 
 /// Interactive demonstration screen for Raksha-Setu Data Loss Prevention (DLP) features.
@@ -19,6 +22,8 @@ class DlpDemoPage extends StatefulWidget {
 
 class _DlpDemoPageState extends State<DlpDemoPage> {
   final DlpService _dlpService = DlpService.instance;
+  final ClipboardGuard _clipboardGuard = ClipboardGuard();
+  final TextEditingController _composeController = TextEditingController();
 
   StreamSubscription<void>? _screenshotSubscription;
   StreamSubscription<bool>? _captureSubscription;
@@ -33,6 +38,7 @@ class _DlpDemoPageState extends State<DlpDemoPage> {
   @override
   void initState() {
     super.initState();
+    _clipboardGuard.start();
 
     // Listen for iOS screenshot detection events
     _screenshotSubscription = _dlpService.onScreenshotTaken.listen((_) {
@@ -89,6 +95,8 @@ class _DlpDemoPageState extends State<DlpDemoPage> {
 
   @override
   void dispose() {
+    _clipboardGuard.dispose();
+    _composeController.dispose();
     _screenshotSubscription?.cancel();
     _captureSubscription?.cancel();
     super.dispose();
@@ -183,6 +191,7 @@ class _DlpDemoPageState extends State<DlpDemoPage> {
           children: [
             _buildDlpDashboard(),
             Expanded(child: _buildChatList()),
+            _buildComposeBox(),
             _buildBottomStatusBar(),
           ],
         ),
@@ -372,7 +381,7 @@ class _DlpDemoPageState extends State<DlpDemoPage> {
               ),
             ),
             const SizedBox(height: 4),
-            Text(
+            ProtectedText(
               message,
               style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.3),
             ),
@@ -383,6 +392,54 @@ class _DlpDemoPageState extends State<DlpDemoPage> {
                 time,
                 style: const TextStyle(color: Colors.white54, fontSize: 10),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Secure compose box using NoCopyTextField with copy prevention and no share/forward buttons.
+  Widget _buildComposeBox() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: const BoxDecoration(
+        color: Color(0xFF1E293B),
+        border: Border(
+          top: BorderSide(color: Color(0xFF334155)),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0F172A),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFF334155)),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: NoCopyTextField(
+                  controller: _composeController,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: const InputDecoration(
+                    hintText: 'Protected message (copying disabled)...',
+                    hintStyle: TextStyle(color: Colors.white38, fontSize: 12),
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              icon: const Icon(Icons.send_rounded, color: Color(0xFF3B82F6), size: 20),
+              onPressed: () {
+                _composeController.clear();
+              },
             ),
           ],
         ),
