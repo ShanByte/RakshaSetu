@@ -3,14 +3,16 @@ import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../errors/app-error.js";
 
+const base64Regex = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
 const createGroupSchema = z.object({
   name: z.string().trim().min(2, "Group name must be at least 2 characters").max(100),
-  groupKeyWrappedDefault: z.string().trim().optional()
+  groupKeyWrappedDefault: z.string().trim().regex(base64Regex, "groupKeyWrappedDefault must be base64").optional()
 }).strict();
 
 const addMemberSchema = z.object({
   userId: z.string().cuid(),
-  wrappedGroupKey: z.string().trim().min(1, "wrappedGroupKey is required")
+  wrappedGroupKey: z.string().trim().min(1, "wrappedGroupKey is required").regex(base64Regex, "wrappedGroupKey must be base64")
 }).strict();
 
 const groupIdParamSchema = z.object({
@@ -67,8 +69,26 @@ export async function createGroup(request: Request, response: Response): Promise
   });
 }
 
-export async function getGroups(_request: Request, response: Response): Promise<void> {
+export async function getGroups(request: Request, response: Response): Promise<void> {
+  const requesterId = request.auth?.userId;
+  const requesterRole = request.auth?.role;
+
+  if (!requesterId) {
+    throw new AppError(401, "UNAUTHORIZED", "A valid access token is required");
+  }
+
+  const isAdmin = requesterRole === "ADMIN";
+
   const groups = await prisma.group.findMany({
+    where: isAdmin
+      ? undefined
+      : {
+          members: {
+            some: {
+              userId: requesterId
+            }
+          }
+        },
     orderBy: { createdAt: "desc" },
     include: {
       _count: {
@@ -78,14 +98,26 @@ export async function getGroups(_request: Request, response: Response): Promise<
   });
 
   response.status(200).json({
-    groups: groups.map((g) => ({
-      id: g.id,
-      name: g.name,
-      createdBy: g.createdBy,
-      groupKeyWrappedDefault: bytesToBase64(g.groupKeyWrappedDefault),
-      createdAt: g.createdAt,
-      memberCount: g._count.members
-    }))
+    groups: groups.map((g) => {
+      if (isAdmin) {
+        return {
+          id: g.id,
+          name: g.name,
+          createdBy: g.createdBy,
+          groupKeyWrappedDefault: bytesToBase64(g.groupKeyWrappedDefault),
+          createdAt: g.createdAt,
+          memberCount: g._count.members
+        };
+      }
+
+      return {
+        id: g.id,
+        name: g.name,
+        createdBy: g.createdBy,
+        createdAt: g.createdAt,
+        memberCount: g._count.members
+      };
+    })
   });
 }
 
