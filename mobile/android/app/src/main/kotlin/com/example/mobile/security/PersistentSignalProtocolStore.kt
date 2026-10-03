@@ -1,6 +1,8 @@
 package com.example.mobile.security
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.IdentityKeyPair
@@ -15,27 +17,35 @@ import org.signal.libsignal.protocol.state.SessionRecord
 import org.signal.libsignal.protocol.state.SignalProtocolStore
 import org.signal.libsignal.protocol.state.SignedPreKeyRecord
 import java.io.File
+import java.security.InvalidAlgorithmParameterException
+import java.security.KeyStore
+import java.security.SecureRandom
 import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Persistent Signal Protocol state for RakshaSetu.
+ * Hardened Persistent Signal Protocol state store for RakshaSetu.
  *
- * Stage 2 responsibilities:
- * - Persist local libsignal identity.
- * - Persist registration ID.
- * - Persist remote identities.
- * - Persist sessions.
- * - Persist pre-keys.
- * - Persist signed pre-keys.
- * - Persist Kyber pre-keys.
- * - Provide SenderKeyStore methods required by SignalProtocolStore.
+ * All Signal Protocol state is encrypted at rest using Android Keystore-backed
+ * AES-256 in GCM mode (AES/GCM/NoPadding) with fresh random 12-byte IVs for
+ * every write.
  *
- * IMPORTANT:
- * This first implementation uses Android app-private file storage.
- * The files are NOT encrypted yet.
- *
- * Android Keystore-backed encryption of this store will be added as
- * the next storage-hardening step.
+ * Responsibilities:
+ * - Persist and encrypt local libsignal identity.
+ * - Persist and encrypt registration ID.
+ * - Persist and encrypt remote identities.
+ * - Persist and encrypt sessions.
+ * - Persist and encrypt pre-keys.
+ * - Persist and encrypt signed pre-keys.
+ * - Persist and encrypt Kyber pre-keys.
+ * - Persist and encrypt sender keys (SenderKeyStore).
+ * - Automatic migration of existing plaintext files to encrypted storage.
+ * - Encrypted file magic ("RKSH") and version header (0x01).
+ * - Atomic write safety preserved.
+ * - No sensitive key material or plaintext logged.
  */
 class PersistentSignalProtocolStore(
     private val context: Context,
@@ -55,6 +65,24 @@ class PersistentSignalProtocolStore(
         private const val SIGNED_PRE_KEYS_DIRECTORY = "signed_pre_keys"
         private const val KYBER_PRE_KEYS_DIRECTORY = "kyber_pre_keys"
         private const val SENDER_KEYS_DIRECTORY = "sender_keys"
+
+        // Cryptographic Constants
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val KEY_ALIAS = "rakshasetu_signal_store_aes_key"
+        private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val GCM_IV_LENGTH_BYTES = 12
+        private const val GCM_TAG_LENGTH_BITS = 128
+        private const val GCM_TAG_LENGTH_BYTES = 16
+
+        // Encrypted File Header (Magic: "RKSH", Version: 1)
+        private val FILE_MAGIC = byteArrayOf(
+            'R'.code.toByte(),
+            'K'.code.toByte(),
+            'S'.code.toByte(),
+            'H'.code.toByte()
+        )
+        private const val FILE_VERSION: Byte = 0x01
+        private const val HEADER_LENGTH = 5 // 4 bytes magic + 1 byte version
     }
 
     private val rootDirectory =
@@ -92,11 +120,165 @@ class PersistentSignalProtocolStore(
             mkdirs()
         }
 
+    private val keyStoreLock = Any()
+    @Volatile
+    private var cachedKey: SecretKey? = null
+    private val secureRandom = SecureRandom()
+
     init {
+        migrateExistingPlaintextFiles()
         saveIdentityIfNeeded(
             identityKeyPair = identityKeyPair,
             registrationId = registrationId
         )
+    }
+
+    // ---------------------------------------------------------------------
+    // Android Keystore AES-256 Key Management
+    // ---------------------------------------------------------------------
+
+    private fun getOrCreateKey(): SecretKey {
+        cachedKey?.let { return it }
+        synchronized(keyStoreLock) {
+            cachedKey?.let { return it }
+
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply {
+                load(null)
+            }
+
+            if (keyStore.containsAlias(KEY_ALIAS)) {
+                val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+                if (existing != null) {
+                    cachedKey = existing
+                    return existing
+                }
+            }
+
+            val keyGenerator = KeyGenerator.getInstance(
+                KeyProperties.KEY_ALGORITHM_AES,
+                ANDROID_KEYSTORE
+            )
+
+            val spec = KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setRandomizedEncryptionRequired(false)
+                .build()
+
+            keyGenerator.init(spec)
+            val generated = keyGenerator.generateKey()
+            cachedKey = generated
+            return generated
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Cryptographic Helpers (AES-256 GCM)
+    // ---------------------------------------------------------------------
+
+    private fun encrypt(plaintext: ByteArray): ByteArray {
+        val secretKey = getOrCreateKey()
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+
+        val freshIv = ByteArray(GCM_IV_LENGTH_BYTES).apply {
+            secureRandom.nextBytes(this)
+        }
+
+        val actualIv = try {
+            val spec = GCMParameterSpec(GCM_TAG_LENGTH_BITS, freshIv)
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey, spec)
+            freshIv
+        } catch (_: InvalidAlgorithmParameterException) {
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+            cipher.iv
+        }
+
+        val ciphertext = cipher.doFinal(plaintext)
+        val output = ByteArray(HEADER_LENGTH + GCM_IV_LENGTH_BYTES + ciphertext.size)
+        System.arraycopy(FILE_MAGIC, 0, output, 0, FILE_MAGIC.size)
+        output[4] = FILE_VERSION
+        System.arraycopy(actualIv, 0, output, HEADER_LENGTH, GCM_IV_LENGTH_BYTES)
+        System.arraycopy(ciphertext, 0, output, HEADER_LENGTH + GCM_IV_LENGTH_BYTES, ciphertext.size)
+        return output
+    }
+
+    private fun isEncrypted(data: ByteArray): Boolean {
+        if (data.size < HEADER_LENGTH + GCM_IV_LENGTH_BYTES + GCM_TAG_LENGTH_BYTES) {
+            return false
+        }
+        return data[0] == FILE_MAGIC[0] &&
+               data[1] == FILE_MAGIC[1] &&
+               data[2] == FILE_MAGIC[2] &&
+               data[3] == FILE_MAGIC[3] &&
+               data[4] == FILE_VERSION
+    }
+
+    private fun decrypt(data: ByteArray): ByteArray {
+        if (!isEncrypted(data)) {
+            throw IllegalArgumentException("Data is not encrypted with RakshaSetu header")
+        }
+        val secretKey = getOrCreateKey()
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        val iv = ByteArray(GCM_IV_LENGTH_BYTES)
+        System.arraycopy(data, HEADER_LENGTH, iv, 0, GCM_IV_LENGTH_BYTES)
+        val spec = GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv)
+        cipher.init(Cipher.DECRYPT_MODE, secretKey, spec)
+        val ciphertextOffset = HEADER_LENGTH + GCM_IV_LENGTH_BYTES
+        val ciphertextLength = data.size - ciphertextOffset
+        return cipher.doFinal(data, ciphertextOffset, ciphertextLength)
+    }
+
+    private fun writeEncrypted(target: File, plaintext: ByteArray) {
+        val encrypted = encrypt(plaintext)
+        atomicWrite(target, encrypted)
+    }
+
+    private fun readAndMigrateIfNeeded(target: File): ByteArray {
+        val rawBytes = target.readBytes()
+        return if (isEncrypted(rawBytes)) {
+            decrypt(rawBytes)
+        } else {
+            // Plaintext detected: immediately migrate by rewriting encrypted
+            writeEncrypted(target, rawBytes)
+            rawBytes
+        }
+    }
+
+    private fun migrateExistingPlaintextFiles() {
+        val identityFile = File(rootDirectory, IDENTITY_FILE)
+        migrateFileIfNeeded(identityFile)
+
+        val registrationFile = File(rootDirectory, REGISTRATION_ID_FILE)
+        migrateFileIfNeeded(registrationFile)
+
+        listOf(
+            identitiesDirectory,
+            sessionsDirectory,
+            preKeysDirectory,
+            signedPreKeysDirectory,
+            kyberPreKeysDirectory,
+            senderKeysDirectory
+        ).forEach { dir ->
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile && !file.name.endsWith(".tmp")) {
+                        migrateFileIfNeeded(file)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun migrateFileIfNeeded(file: File) {
+        if (!file.exists() || !file.isFile || file.name.endsWith(".tmp")) return
+        val rawBytes = file.readBytes()
+        if (!isEncrypted(rawBytes)) {
+            writeEncrypted(file, rawBytes)
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -113,7 +295,7 @@ class PersistentSignalProtocolStore(
         )
 
         if (!identityFile.exists()) {
-            atomicWrite(
+            writeEncrypted(
                 identityFile,
                 identityKeyPair.serialize()
             )
@@ -125,7 +307,7 @@ class PersistentSignalProtocolStore(
         )
 
         if (!registrationFile.exists()) {
-            atomicWrite(
+            writeEncrypted(
                 registrationFile,
                 registrationId
                     .toString()
@@ -147,7 +329,7 @@ class PersistentSignalProtocolStore(
         }
 
         return IdentityKeyPair(
-            file.readBytes()
+            readAndMigrateIfNeeded(file)
         )
     }
 
@@ -163,8 +345,7 @@ class PersistentSignalProtocolStore(
             )
         }
 
-        return file
-            .readText(Charsets.UTF_8)
+        return String(readAndMigrateIfNeeded(file), Charsets.UTF_8)
             .trim()
             .toInt()
     }
@@ -181,7 +362,7 @@ class PersistentSignalProtocolStore(
         val file = identityFile(address)
 
         if (!file.exists()) {
-            atomicWrite(
+            writeEncrypted(
                 file,
                 identityKey.serialize()
             )
@@ -190,14 +371,14 @@ class PersistentSignalProtocolStore(
         }
 
         val existing = IdentityKey(
-            file.readBytes()
+            readAndMigrateIfNeeded(file)
         )
 
         if (existing == identityKey) {
             return IdentityKeyStore.IdentityChange.NEW_OR_UNCHANGED
         }
 
-        atomicWrite(
+        writeEncrypted(
             file,
             identityKey.serialize()
         )
@@ -228,7 +409,7 @@ class PersistentSignalProtocolStore(
 
         return try {
             IdentityKey(
-                file.readBytes()
+                readAndMigrateIfNeeded(file)
             ) == identityKey
         } catch (_: Exception) {
             false
@@ -246,7 +427,7 @@ class PersistentSignalProtocolStore(
         }
 
         return IdentityKey(
-            file.readBytes()
+            readAndMigrateIfNeeded(file)
         )
     }
 
@@ -262,7 +443,7 @@ class PersistentSignalProtocolStore(
 
         return if (file.exists()) {
             SessionRecord(
-                file.readBytes()
+                readAndMigrateIfNeeded(file)
             )
         } else {
             SessionRecord()
@@ -279,7 +460,7 @@ class PersistentSignalProtocolStore(
             }
             .map {
                 SessionRecord(
-                    sessionFile(it).readBytes()
+                    readAndMigrateIfNeeded(sessionFile(it))
                 )
             }
             .toMutableList()
@@ -321,7 +502,7 @@ class PersistentSignalProtocolStore(
         address: SignalProtocolAddress,
         record: SessionRecord
     ) {
-        atomicWrite(
+        writeEncrypted(
             sessionFile(address),
             record.serialize()
         )
@@ -375,7 +556,7 @@ class PersistentSignalProtocolStore(
         }
 
         return PreKeyRecord(
-            file.readBytes()
+            readAndMigrateIfNeeded(file)
         )
     }
 
@@ -383,8 +564,7 @@ class PersistentSignalProtocolStore(
         preKeyId: Int,
         record: PreKeyRecord
     ) {
-
-        atomicWrite(
+        writeEncrypted(
             File(
                 preKeysDirectory,
                 "$preKeyId.bin"
@@ -433,7 +613,7 @@ class PersistentSignalProtocolStore(
         }
 
         return SignedPreKeyRecord(
-            file.readBytes()
+            readAndMigrateIfNeeded(file)
         )
     }
 
@@ -443,12 +623,12 @@ class PersistentSignalProtocolStore(
         return signedPreKeysDirectory
             .listFiles()
             ?.filter {
-                it.extension == "bin"
+                it.extension == "bin" && !it.name.endsWith(".tmp")
             }
             ?.mapNotNull { file ->
                 try {
                     SignedPreKeyRecord(
-                        file.readBytes()
+                        readAndMigrateIfNeeded(file)
                     )
                 } catch (_: Exception) {
                     null
@@ -462,8 +642,7 @@ class PersistentSignalProtocolStore(
         signedPreKeyId: Int,
         record: SignedPreKeyRecord
     ) {
-
-        atomicWrite(
+        writeEncrypted(
             File(
                 signedPreKeysDirectory,
                 "$signedPreKeyId.bin"
@@ -512,7 +691,7 @@ class PersistentSignalProtocolStore(
         }
 
         return KyberPreKeyRecord(
-            file.readBytes()
+            readAndMigrateIfNeeded(file)
         )
     }
 
@@ -522,12 +701,12 @@ class PersistentSignalProtocolStore(
         return kyberPreKeysDirectory
             .listFiles()
             ?.filter {
-                it.extension == "bin"
+                it.extension == "bin" && !it.name.endsWith(".tmp")
             }
             ?.mapNotNull { file ->
                 try {
                     KyberPreKeyRecord(
-                        file.readBytes()
+                        readAndMigrateIfNeeded(file)
                     )
                 } catch (_: Exception) {
                     null
@@ -541,8 +720,7 @@ class PersistentSignalProtocolStore(
         kyberPreKeyId: Int,
         record: KyberPreKeyRecord
     ) {
-
-        atomicWrite(
+        writeEncrypted(
             File(
                 kyberPreKeysDirectory,
                 "$kyberPreKeyId.bin"
@@ -576,13 +754,6 @@ class PersistentSignalProtocolStore(
 
     // ---------------------------------------------------------------------
     // Sender Key Store
-    //
-    // Required by SignalProtocolStore.
-    //
-    // Group messaging is outside the current Stage 2 one-to-one
-    // messaging scope, but the records are persisted correctly so
-    // this implementation satisfies the complete SignalProtocolStore
-    // interface.
     // ---------------------------------------------------------------------
 
     override fun storeSenderKey(
@@ -590,8 +761,7 @@ class PersistentSignalProtocolStore(
         distributionId: UUID,
         record: SenderKeyRecord
     ) {
-
-        atomicWrite(
+        writeEncrypted(
             senderKeyFile(
                 address,
                 distributionId
@@ -611,20 +781,13 @@ class PersistentSignalProtocolStore(
         )
 
         if (!file.exists()) {
-            /*
-             * Sender-key records are not currently used by the
-             * one-to-one Stage 2 flow.
-             *
-             * We need an actual empty record rather than returning
-             * null because the interface requires SenderKeyRecord.
-             */
             throw IllegalStateException(
                 "Sender key not found: $distributionId"
             )
         }
 
         return SenderKeyRecord(
-            file.readBytes()
+            readAndMigrateIfNeeded(file)
         )
     }
 
