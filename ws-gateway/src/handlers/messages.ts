@@ -72,6 +72,7 @@ export interface SendMessageParams {
 export interface SendMessageTxResult {
   isDuplicate?: boolean;
   isReplay?: boolean;
+  isUserNotApproved?: boolean;
   seq?: number;
   sentAt?: string;
 }
@@ -84,6 +85,17 @@ export async function executeSendMessageTransaction(
 
   try {
     await client.query("BEGIN;");
+
+    // 0. Re-check sender approval status inside transaction
+    const senderCheck = await client.query<{ status: string }>(
+      `SELECT status FROM users WHERE id = $1;`,
+      [params.senderId]
+    );
+
+    if (senderCheck.rows.length === 0 || senderCheck.rows[0].status !== "APPROVED") {
+      await client.query("ROLLBACK;");
+      return { isUserNotApproved: true };
+    }
 
     // 1. Insert message with ON CONFLICT (sender_id, client_msg_id) DO NOTHING
     const insertSql = `
@@ -233,7 +245,10 @@ export async function drainUndeliveredMessages(
         m.seq
       FROM message_deliveries d
       JOIN messages m ON m.id = d.message_id
-      WHERE d.recipient_id = $1 AND d.delivered_at IS NULL
+      LEFT JOIN group_members gm ON gm.group_id = m.group_id AND gm.user_id = d.recipient_id
+      WHERE d.recipient_id = $1
+        AND d.delivered_at IS NULL
+        AND (m.group_id IS NULL OR gm.group_id IS NOT NULL)
       ORDER BY m.seq ASC
       LIMIT $2 OFFSET $3;
     `;

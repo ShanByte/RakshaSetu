@@ -124,7 +124,7 @@ describe("Stage 3 - Real-Time Relay, Transactions, Replay Defense & Backlog", ()
       PORT: "0",
       DATABASE_URL: TEST_DB_URL,
       JWT_SECRET: TEST_JWT_SECRET,
-      MAX_PAYLOAD_BYTES: "16384" // 16KB max payload
+      MAX_PAYLOAD_BYTES: "65536" // 64KB max payload ceiling
     });
 
     server = createGatewayServer(testConfig, pool);
@@ -157,8 +157,8 @@ describe("Stage 3 - Real-Time Relay, Transactions, Replay Defense & Backlog", ()
 
     const ws = await connectAndAuth(userId);
 
-    // Send payload > 16384 bytes ceiling
-    const oversizedPayload = "A".repeat(20000);
+    // Send payload > 65536 bytes ceiling
+    const oversizedPayload = "A".repeat(70000);
     ws.send(JSON.stringify({ v: 1, event: "test:ping", payload: { data: oversizedPayload } }));
 
     // WebSocket library closes with 1009 directly at transport level; no JSON error frame is emitted
@@ -296,13 +296,122 @@ describe("Stage 3 - Real-Time Relay, Transactions, Replay Defense & Backlog", ()
     ws.close();
   });
 
-  it("3. Sequential socket queue: pipelined sends on single socket process strictly sequentially without counter replay", async () => {
-    const senderId = "cuid_concurrent_sender";
-    const recipientId = "cuid_concurrent_recipient";
+  it("3a. Multiple sockets of one user: new connection supersedes older socket with SESSION_SUPERSEDED error frame and close code 4001", async () => {
+    const senderId = "cuid_supersede_sender";
     await pool.query(`
       INSERT INTO users (id, service_ppo_id, name, phone, status, role) VALUES
-      ('${senderId}', 'PPO-CONC-1', 'Sender Conc', '+919999900015', 'APPROVED', 'USER'),
-      ('${recipientId}', 'PPO-CONC-2', 'Recipient Conc', '+919999900016', 'APPROVED', 'USER');
+      ('${senderId}', 'PPO-SUP-1', 'Sender Sup', '+919999900015', 'APPROVED', 'USER');
+    `);
+
+    // Connect first socket
+    const ws1 = await connectAndAuth(senderId);
+
+    // Connect second socket for the same user
+    const ws2 = await connectAndAuth(senderId);
+
+    // ws1 must receive SESSION_SUPERSEDED error frame and close with 4001
+    const err1 = await waitForEvent(ws1, "error");
+    expect(err1.payload).toEqual({
+      error: "Session superseded by new login",
+      code: "SESSION_SUPERSEDED"
+    });
+
+    const closeInfo1 = await waitForClose(ws1);
+    expect(closeInfo1.code).toBe(4001);
+
+    // ws2 remains active
+    expect(ws2.readyState).toBe(WebSocket.OPEN);
+    ws2.close();
+  });
+
+  it("3c. Superseded socket drops unexecuted queued frames and new socket send succeeds", async () => {
+    const senderId = "cuid_drop_sender";
+    const recipientId = "cuid_drop_recipient";
+    await pool.query(`
+      INSERT INTO users (id, service_ppo_id, name, phone, status, role) VALUES
+      ('${senderId}', 'PPO-DROP-1', 'Sender Drop', '+919999900018', 'APPROVED', 'USER'),
+      ('${recipientId}', 'PPO-DROP-2', 'Recipient Drop', '+919999900019', 'APPROVED', 'USER');
+    `);
+
+    // Connect socket 1
+    const ws1 = await connectAndAuth(senderId);
+
+    const msgIds = Array.from({ length: 5 }, () => crypto.randomUUID());
+
+    // Fire 5 pipelined frames on socket 1
+    for (let i = 0; i < 5; i++) {
+      ws1.send(
+        JSON.stringify({
+          v: 1,
+          event: "message:send",
+          id: `drop-${i}`,
+          payload: {
+            id: msgIds[i],
+            recipientId,
+            msgType: 0,
+            counter: i + 1,
+            ciphertext: Buffer.from(`Payload ${i}`).toString("base64"),
+            ratchetHeader: Buffer.from("H").toString("base64")
+          }
+        })
+      );
+    }
+
+    // Immediately authenticate socket 2 for the same user while socket 1 is processing
+    const ws2 = await connectAndAuth(senderId);
+
+    // Socket 1 must receive SESSION_SUPERSEDED error frame and close with 4001
+    const err1 = await waitForEvent(ws1, "error");
+    expect(err1.payload.code).toBe("SESSION_SUPERSEDED");
+    const close1 = await waitForClose(ws1);
+    expect(close1.code).toBe(4001);
+
+    // Socket 2 sends its first message with a higher counter (100)
+    const msgIdSocket2 = crypto.randomUUID();
+    ws2.send(
+      JSON.stringify({
+        v: 1,
+        event: "message:send",
+        id: "s2-send",
+        payload: {
+          id: msgIdSocket2,
+          recipientId,
+          msgType: 0,
+          counter: 100,
+          ciphertext: Buffer.from("Socket 2 payload").toString("base64"),
+          ratchetHeader: Buffer.from("H").toString("base64")
+        }
+      })
+    );
+
+    const ack2 = await waitForEvent(ws2, "message:ack");
+    expect(ack2.event).toBe("message:ack");
+    expect(ack2.payload.id).toBe(msgIdSocket2);
+
+    // Verify DB: socket 2 message is stored
+    const dbCheckS2 = await pool.query(
+      `SELECT id FROM messages WHERE client_msg_id = $1;`,
+      [msgIdSocket2]
+    );
+    expect(dbCheckS2.rows.length).toBe(1);
+
+    // Verify DB: not all 5 messages from socket 1 were processed; any queued after supersession were dropped
+    const dbCheckS1 = await pool.query(
+      `SELECT client_msg_id FROM messages WHERE client_msg_id = ANY($1);`,
+      [msgIds]
+    );
+    expect(dbCheckS1.rows.length).toBeLessThan(5);
+
+    ws2.close();
+  });
+
+  it("3b. Sequential socket queue: pipelined sends on single socket process strictly sequentially without counter replay", async () => {
+    const senderId = "cuid_pipeline_sender";
+    const recipientId = "cuid_pipeline_recipient";
+    await pool.query(`
+      INSERT INTO users (id, service_ppo_id, name, phone, status, role) VALUES
+      ('${senderId}', 'PPO-PIPE-1', 'Sender Pipe', '+919999900016', 'APPROVED', 'USER'),
+      ('${recipientId}', 'PPO-PIPE-2', 'Recipient Pipe', '+919999900017', 'APPROVED', 'USER');
     `);
 
     const ws = await connectAndAuth(senderId);
@@ -677,5 +786,277 @@ describe("Stage 3 - Real-Time Relay, Transactions, Replay Defense & Backlog", ()
 
     wsSender.close();
     wsRec.close();
+  });
+
+  it("9. UTC timestamp correctness: sentAt is valid ISO-8601 UTC string matching Postgres TIMESTAMP(3)", async () => {
+    const senderId = "cuid_utc_sender";
+    const recipientId = "cuid_utc_recipient";
+    await pool.query(`
+      INSERT INTO users (id, service_ppo_id, name, phone, status, role) VALUES
+      ('${senderId}', 'PPO-UTC-1', 'Sender UTC', '+919999900071', 'APPROVED', 'USER'),
+      ('${recipientId}', 'PPO-UTC-2', 'Rec UTC', '+919999900072', 'APPROVED', 'USER');
+    `);
+
+    const ws = await connectAndAuth(senderId);
+    const msgId = crypto.randomUUID();
+
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        event: "message:send",
+        id: "utc-send",
+        payload: {
+          id: msgId,
+          recipientId,
+          msgType: 0,
+          counter: 1,
+          ciphertext: Buffer.from("UTC test").toString("base64"),
+          ratchetHeader: Buffer.from("H").toString("base64")
+        }
+      })
+    );
+
+    const ack = await waitForEvent(ws, "message:ack");
+    expect(ack.event).toBe("message:ack");
+    expect(ack.payload.sentAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+
+    const parsedDate = new Date(ack.payload.sentAt);
+    expect(isNaN(parsedDate.getTime())).toBe(false);
+    expect(Math.abs(Date.parse(ack.payload.sentAt) - Date.now())).toBeLessThan(5000);
+
+    // Verify DB timestamp matches UTC parsing
+    const dbRow = await pool.query<{ sent_at: Date }>(
+      `SELECT sent_at FROM messages WHERE client_msg_id = $1;`,
+      [msgId]
+    );
+    expect(dbRow.rows[0].sent_at.toISOString()).toBe(ack.payload.sentAt);
+
+    ws.close();
+  });
+
+  it("10. Backlog drain isolation: removed group members do not receive group backlog", async () => {
+    const userA = "cuid_rem_a";
+    const userB = "cuid_rem_b";
+    const userC = "cuid_rem_c";
+    const groupId = "cuid_group_removed_test";
+
+    await pool.query(`
+      INSERT INTO users (id, service_ppo_id, name, phone, status, role) VALUES
+      ('${userA}', 'PPO-REM-A', 'Major Rem A', '+919999900081', 'APPROVED', 'USER'),
+      ('${userB}', 'PPO-REM-B', 'Captain Rem B', '+919999900082', 'APPROVED', 'USER'),
+      ('${userC}', 'PPO-REM-C', 'Lt Rem C', '+919999900083', 'APPROVED', 'USER');
+
+      INSERT INTO groups (id, name, created_by) VALUES ('${groupId}', 'Expedition Force', '${userA}');
+
+      INSERT INTO group_members (group_id, user_id, wrapped_group_key) VALUES
+      ('${groupId}', '${userA}', '\\x01'),
+      ('${groupId}', '${userB}', '\\x02'),
+      ('${groupId}', '${userC}', '\\x03');
+    `);
+
+    // User A connects (User C is offline)
+    const wsA = await connectAndAuth(userA);
+    const msgId = crypto.randomUUID();
+
+    wsA.send(
+      JSON.stringify({
+        v: 1,
+        event: "message:send",
+        id: "rem-send",
+        payload: {
+          id: msgId,
+          groupId,
+          msgType: 0,
+          counter: 1,
+          ciphertext: Buffer.from("Classified order").toString("base64"),
+          ratchetHeader: Buffer.from("H").toString("base64")
+        }
+      })
+    );
+    await waitForEvent(wsA, "message:ack");
+    wsA.close();
+
+    // Now remove User C from group_members before they connect
+    await pool.query(`DELETE FROM group_members WHERE group_id = $1 AND user_id = $2;`, [groupId, userC]);
+
+    // User C connects and authenticates
+    const wsC = await connectAndAuth(userC);
+
+    // Verify User C receives NO message:receive within 200ms
+    let receivedUnexpectedMessage = false;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(resolve, 200);
+        waitForEvent(wsC, "message:receive")
+          .then(() => {
+            clearTimeout(timeout);
+            receivedUnexpectedMessage = true;
+            resolve();
+          })
+          .catch(reject);
+      });
+    } catch {}
+
+    expect(receivedUnexpectedMessage).toBe(false);
+    wsC.close();
+  });
+
+  it("11. Group membership privacy: nonexistent group and unjoined group return identical NOT_A_MEMBER", async () => {
+    const senderId = "cuid_privacy_sender";
+    const existingGroupId = "cuid_group_privacy_real";
+    const nonExistentGroupId = "cuid_group_does_not_exist";
+
+    await pool.query(`
+      INSERT INTO users (id, service_ppo_id, name, phone, status, role) VALUES
+      ('${senderId}', 'PPO-PRV-1', 'Sender Privacy', '+919999900091', 'APPROVED', 'USER'),
+      ('cuid_prv_owner', 'PPO-PRV-2', 'Owner Privacy', '+919999900092', 'APPROVED', 'USER');
+
+      INSERT INTO groups (id, name, created_by) VALUES ('${existingGroupId}', 'Real Group', 'cuid_prv_owner');
+      INSERT INTO group_members (group_id, user_id, wrapped_group_key) VALUES ('${existingGroupId}', 'cuid_prv_owner', '\\x01');
+    `);
+
+    const ws = await connectAndAuth(senderId);
+
+    // 1. Send to nonexistent group
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        event: "message:send",
+        id: "p-nonexistent",
+        payload: {
+          id: crypto.randomUUID(),
+          groupId: nonExistentGroupId,
+          msgType: 0,
+          counter: 1,
+          ciphertext: Buffer.from("Hello").toString("base64"),
+          ratchetHeader: Buffer.from("H").toString("base64")
+        }
+      })
+    );
+    const errNonexistent = await waitForEvent(ws, "error");
+
+    // 2. Send to real group that sender is not in
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        event: "message:send",
+        id: "p-unjoined",
+        payload: {
+          id: crypto.randomUUID(),
+          groupId: existingGroupId,
+          msgType: 0,
+          counter: 2,
+          ciphertext: Buffer.from("Hello").toString("base64"),
+          ratchetHeader: Buffer.from("H").toString("base64")
+        }
+      })
+    );
+    const errUnjoined = await waitForEvent(ws, "error");
+
+    expect(errNonexistent.payload).toEqual({
+      error: "You are not a member of this group",
+      code: "NOT_A_MEMBER"
+    });
+    expect(errUnjoined.payload).toEqual({
+      error: "You are not a member of this group",
+      code: "NOT_A_MEMBER"
+    });
+    expect(errNonexistent.payload).toEqual(errUnjoined.payload);
+
+    ws.close();
+  });
+
+  it("12. Payload limit conformance: exact maximum allowed ciphertext and ratchetHeader fit inside MAX_PAYLOAD_BYTES", async () => {
+    const senderId = "cuid_max_sender";
+    const recipientId = "cuid_max_recipient";
+
+    await pool.query(`
+      INSERT INTO users (id, service_ppo_id, name, phone, status, role) VALUES
+      ('${senderId}', 'PPO-MAX-1', 'Sender Max', '+919999900101', 'APPROVED', 'USER'),
+      ('${recipientId}', 'PPO-MAX-2', 'Rec Max', '+919999900102', 'APPROVED', 'USER');
+    `);
+
+    const ws = await connectAndAuth(senderId);
+
+    // Exact maximums defined in schema: ciphertext 61440 chars, ratchetHeader 2048 chars
+    const maxCiphertext = "A".repeat(61440);
+    const maxHeader = "B".repeat(2048);
+    const msgId = crypto.randomUUID();
+
+    const maxFrame = JSON.stringify({
+      v: 1,
+      event: "message:send",
+      id: "max-send",
+      payload: {
+        id: msgId,
+        recipientId,
+        msgType: 0,
+        counter: 1,
+        ciphertext: maxCiphertext,
+        ratchetHeader: maxHeader
+      }
+    });
+
+    // Verify full serialized frame fits inside MAX_PAYLOAD_BYTES ceiling (65536)
+    expect(Buffer.byteLength(maxFrame)).toBeLessThanOrEqual(65536);
+
+    ws.send(maxFrame);
+    const ack = await waitForEvent(ws, "message:ack");
+    expect(ack.event).toBe("message:ack");
+    expect(ack.payload.id).toBe(msgId);
+
+    // Verify row was committed in database
+    const dbCheck = await pool.query(
+      `SELECT length(ciphertext) AS clen, length(ratchet_header) AS hlen FROM messages WHERE client_msg_id = $1;`,
+      [msgId]
+    );
+    expect(dbCheck.rows.length).toBe(1);
+    expect(Number(dbCheck.rows[0].clen)).toBe(46080); // 61440 / 4 * 3
+    expect(Number(dbCheck.rows[0].hlen)).toBe(1536);  // 2048 / 4 * 3
+
+    ws.close();
+  });
+
+  it("13. Sender authorization check: suspended user send is rejected inside transaction with USER_NOT_APPROVED", async () => {
+    const senderId = "cuid_revoked_sender";
+    const recipientId = "cuid_revoked_recipient";
+
+    await pool.query(`
+      INSERT INTO users (id, service_ppo_id, name, phone, status, role) VALUES
+      ('${senderId}', 'PPO-REV-1', 'Sender Rev', '+919999900111', 'APPROVED', 'USER'),
+      ('${recipientId}', 'PPO-REV-2', 'Rec Rev', '+919999900112', 'APPROVED', 'USER');
+    `);
+
+    const ws = await connectAndAuth(senderId);
+
+    // Revoke sender approval in PostgreSQL while connection is active
+    await pool.query(`UPDATE users SET status = 'REJECTED' WHERE id = $1;`, [senderId]);
+
+    const msgId = crypto.randomUUID();
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        event: "message:send",
+        id: "rev-send",
+        payload: {
+          id: msgId,
+          recipientId,
+          msgType: 0,
+          counter: 1,
+          ciphertext: Buffer.from("Suspended attempt").toString("base64"),
+          ratchetHeader: Buffer.from("H").toString("base64")
+        }
+      })
+    );
+
+    const err = await waitForEvent(ws, "error");
+    expect(err.event).toBe("error");
+    expect(err.payload.code).toBe("USER_NOT_APPROVED");
+
+    // Message must NOT be stored in DB
+    const checkMsg = await pool.query(`SELECT id FROM messages WHERE client_msg_id = $1;`, [msgId]);
+    expect(checkMsg.rows.length).toBe(0);
+
+    ws.close();
   });
 });

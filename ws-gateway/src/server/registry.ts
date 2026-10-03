@@ -4,37 +4,41 @@ import { logger } from "../config/logger.js";
 import { sendFrame } from "./app.js";
 
 export class ConnectionRegistry {
-  private userSockets = new Map<string, Set<WebSocket>>();
+  private userSockets = new Map<string, WebSocket>();
 
-  public register(userId: string, ws: WebSocket): void {
-    let sockets = this.userSockets.get(userId);
-    if (!sockets) {
-      sockets = new Set();
-      this.userSockets.set(userId, sockets);
+  /**
+   * Registers a socket for the user, returning any previous active socket that is superseded.
+   * Enforces one active socket per user.
+   */
+  public register(userId: string, ws: WebSocket): WebSocket[] {
+    const superseded: WebSocket[] = [];
+    const existing = this.userSockets.get(userId);
+    if (existing && existing !== ws && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) {
+      superseded.push(existing);
     }
-    sockets.add(ws);
+    this.userSockets.set(userId, ws);
+    return superseded;
   }
 
   public unregister(userId: string, ws: WebSocket): boolean {
-    const sockets = this.userSockets.get(userId);
-    if (!sockets) return false;
-    sockets.delete(ws);
-    if (sockets.size === 0) {
-      this.userSockets.delete(userId);
-      return true; // user is now completely offline
-    }
-    return false;
+    const existing = this.userSockets.get(userId);
+    if (!existing || existing !== ws) return false;
+    this.userSockets.delete(userId);
+    return true; // user is now completely offline
   }
 
   public getSocketsForUser(userId: string): WebSocket[] {
-    const sockets = this.userSockets.get(userId);
-    if (!sockets) return [];
-    return Array.from(sockets).filter((ws) => ws.readyState === WebSocket.OPEN);
+    const ws = this.userSockets.get(userId);
+    if (!ws) return [];
+    if (ws.readyState === WebSocket.OPEN) {
+      return [ws];
+    }
+    return [];
   }
 
   public isUserOnline(userId: string): boolean {
-    const sockets = this.userSockets.get(userId);
-    return Boolean(sockets && sockets.size > 0);
+    const ws = this.userSockets.get(userId);
+    return Boolean(ws && ws.readyState === WebSocket.OPEN);
   }
 
   public async broadcastPresence(

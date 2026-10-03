@@ -5,6 +5,7 @@ export const WsErrorCodes = [
   "AUTH_INVALID",
   "AUTH_TIMEOUT",
   "USER_NOT_APPROVED",
+  "SESSION_SUPERSEDED",
   "VALIDATION_FAILED",
   "NOT_A_MEMBER",
   "RECIPIENT_NOT_FOUND",
@@ -58,12 +59,12 @@ export const messageSendPayloadSchema = z
     ciphertext: z
       .string()
       .min(1, "ciphertext must not be empty")
-      .max(65536, "ciphertext exceeds 64KB limit")
+      .max(61440, "ciphertext exceeds 60KB limit")
       .regex(base64Regex, "ciphertext must be valid base64"),
     ratchetHeader: z
       .string()
       .min(1, "ratchetHeader must not be empty")
-      .max(65536, "ratchetHeader exceeds 64KB limit")
+      .max(2048, "ratchetHeader exceeds 2KB limit")
       .regex(base64Regex, "ratchetHeader must be valid base64")
   })
   .strict()

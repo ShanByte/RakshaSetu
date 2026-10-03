@@ -101,17 +101,28 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
   wss.on("connection", (ws, req) => {
     let isAuthenticated = false;
     let currentUser: AuthenticatedUser | null = null;
+    let isTerminated = false;
     let messageQueue = Promise.resolve();
+
+    // Attach session termination helper to clear queue and prevent further processing
+    (ws as any).terminateSession = () => {
+      isTerminated = true;
+      ws.removeAllListeners("message");
+      messageQueue = Promise.resolve();
+    };
 
     // 5-second authentication timeout
     const authTimeout = setTimeout(() => {
-      if (!isAuthenticated) {
+      if (!isAuthenticated && !isTerminated) {
         logger.warn("WebSocket closed due to authentication timeout");
         sendErrorAndClose(ws, "Authentication timeout", "AUTH_TIMEOUT", 1008);
       }
     }, 5000);
 
     const handleMessage = async (data: any, isBinary: boolean) => {
+      if (isTerminated || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) {
+        return;
+      }
       const byteLength = Buffer.isBuffer(data)
         ? data.length
         : Array.isArray(data)
@@ -185,8 +196,12 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
         currentUser = user;
         clearTimeout(authTimeout);
 
-        // Register socket as online BEFORE draining backlog
-        connectionRegistry.register(user.userId, ws);
+        // Register socket as online BEFORE draining backlog; supersede any older sockets
+        const superseded = connectionRegistry.register(user.userId, ws);
+        for (const oldWs of superseded) {
+          (oldWs as any).terminateSession?.();
+          sendErrorAndClose(oldWs, "Session superseded by new login", "SESSION_SUPERSEDED", 4001);
+        }
         logger.info({ userId: user.userId }, "User authenticated and registered online");
 
         sendFrame(ws, "auth:ok", { userId: user.userId }, frame.id);
@@ -246,6 +261,12 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
             ratchetHeader: payload.ratchetHeader,
             recipientIds: targetCheck.recipientIds
           });
+
+          // Check sender approval revocation
+          if (txRes.isUserNotApproved) {
+            sendError(ws, "User account is not approved", "USER_NOT_APPROVED", frame.id);
+            return;
+          }
 
           // Check replay counter failure
           if (txRes.isReplay) {
@@ -335,8 +356,16 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
 
     // Sequential Promise Queue per connection
     ws.on("message", (data, isBinary) => {
+      if (isTerminated || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) {
+        return;
+      }
       messageQueue = messageQueue
-        .then(() => handleMessage(data, isBinary))
+        .then(() => {
+          if (isTerminated || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) {
+            return;
+          }
+          return handleMessage(data, isBinary);
+        })
         .catch((err) => {
           logger.error({ err }, "Unhandled error in socket message queue");
         });

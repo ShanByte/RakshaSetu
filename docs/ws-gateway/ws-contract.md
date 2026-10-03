@@ -21,6 +21,7 @@ All client-server WebSocket messages are transmitted as text frames containing s
 ### Binary Encoding Rules
 - All cryptographic binary fields (`ciphertext`, `ratchetHeader`, public keys) **MUST** be encoded as standard base64 strings (`RFC 4648`).
 - The WebSocket server treats ciphertext and ratchet headers as strictly opaque byte payloads; it never decrypts, parses, transforms, or validates cryptographic internals.
+- **Payload Ceiling & Media Scope**: The per-message transport ceiling is 64 KB (`MAX_PAYLOAD_BYTES: 65536`), allowing up to ~45 KB raw binary ciphertext (61,440 base64 characters) and 2 KB ratchet header (2,048 base64 characters). Media and attachments are out of scope for this version; no design has been chosen.
 
 ---
 
@@ -192,6 +193,7 @@ Client                                                  Server
 | `AUTH_INVALID` | 401 | Invalid signature, issuer, audience, or expired JWT. |
 | `AUTH_TIMEOUT` | 408 | Client did not provide `auth` within 5 seconds. |
 | `USER_NOT_APPROVED` | 403 | User status is `PENDING` or `REJECTED`. |
+| `SESSION_SUPERSEDED` | Close 4001 | User authenticated on a new connection. Older socket is terminated with close code 4001. Clients **MUST NOT** auto-reconnect on 4001; show "Signed in elsewhere". |
 | `VALIDATION_FAILED` | 400 | Zod envelope or schema parse failure. |
 | `NOT_A_MEMBER` | 403 | Sender is not in the target group (`group_members`). |
 | `RECIPIENT_NOT_FOUND` | 404 | 1:1 recipient does not exist or is not approved. |
@@ -216,3 +218,4 @@ Client                                                  Server
    ```
    If no row is updated/returned, the transaction aborts with `COUNTER_REPLAY`.
 3. **UTC Timestamps**: Timestamps are parsed and formatted as strict ISO-8601 UTC strings (`YYYY-MM-DDTHH:mm:ss.sssZ`).
+4. **Session Supersession (One Active Socket)**: Authenticating on a new connection immediately terminates and closes any prior socket of that user with close code `4001` and error frame `SESSION_SUPERSEDED`. Clients must display "Signed in elsewhere" and **MUST NOT** auto-reconnect on 4001 to prevent reconnection loops. A frame already mid-transaction when a new socket connects may still commit; the new socket must use a counter higher than the last acked one.
