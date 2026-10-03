@@ -9,6 +9,8 @@ import { auditRouter } from "./routes/audit.routes.js";
 import { authRouter } from "./routes/auth.routes.js";
 import { groupRouter } from "./routes/group.routes.js";
 import { healthRouter } from "./routes/health.routes.js";
+import { prekeyRouter } from "./routes/prekey.routes.js";
+import { messageRouter } from "./routes/message.routes.js";
 
 export function createApp(): express.Express {
   const app = express();
@@ -30,6 +32,8 @@ export function createApp(): express.Express {
   app.use(express.json({ limit: "1mb" }));
   app.use(healthRouter);
   app.use(authRouter);
+  app.use(prekeyRouter);
+  app.use(messageRouter);
   app.use("/admin", adminRouter);
   app.use("/groups", groupRouter);
   app.use("/audit-log", auditRouter);
