@@ -11,7 +11,8 @@ class SecurityScreen extends StatefulWidget {
 }
 
 class _SecurityScreenState extends State<SecurityScreen> {
-  final NativeSecurityService _securityService = const NativeSecurityService();
+  final NativeSecurityService _securityService =
+      const NativeSecurityService();
 
   String _status = 'Not tested yet';
   bool _isLoading = false;
@@ -89,6 +90,38 @@ class _SecurityScreenState extends State<SecurityScreen> {
 
     try {
       final result = await _securityService.generateIdentity();
+      if (!mounted) return;
+      setState(() {
+        _status = result;
+      });
+    } on PlatformException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _status = 'Native error: ${e.message ?? e.code}';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _status = 'Error: $e';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _activeAction = '';
+        });
+      }
+    }
+  }
+
+  Future<void> _initializeSignalPreKeys() async {
+    setState(() {
+      _isLoading = true;
+      _activeAction = 'Initializing Signal Pre-Keys...';
+    });
+
+    try {
+      final result = await _securityService.initializeSignalPreKeys();
       if (!mounted) return;
       setState(() {
         _status = result;
@@ -222,6 +255,18 @@ class _SecurityScreenState extends State<SecurityScreen> {
                   label: const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12.0),
                     child: Text('Generate / Reuse Identity'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Initialize persistent Signal pre-key material.
+                FilledButton.icon(
+                  onPressed:
+                      _isLoading ? null : _initializeSignalPreKeys,
+                  icon: const Icon(Icons.key_outlined),
+                  label: const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12.0),
+                    child: Text('Initialize Signal Pre-Keys'),
                   ),
                 ),
                 const SizedBox(height: 12),

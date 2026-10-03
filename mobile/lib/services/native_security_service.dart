@@ -44,6 +44,23 @@ class NativeSecurityService {
     }
   }
 
+  /// Initializes and persists the Signal pre-key material.
+  ///
+  /// This invokes the native Kotlin SecurityBridge, which creates or reuses
+  /// the persistent Signal identity and initializes one-time pre-keys,
+  /// signed pre-key material, and Kyber pre-key material.
+  Future<String> initializeSignalPreKeys() async {
+    try {
+      final result =
+          await _channel.invokeMethod<String>('initializeSignalPreKeys');
+      return result ?? 'Native Android returned no result';
+    } on PlatformException catch (e) {
+      return 'Native error: ${e.message ?? e.code}';
+    } catch (e) {
+      return 'Error: $e';
+    }
+  }
+
   /// Runs a local Alice-to-Bob libsignal encryption/decryption proof.
   ///
   /// This invokes the native Kotlin SecurityBridge, which creates

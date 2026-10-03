@@ -1,5 +1,6 @@
 package com.example.mobile.security
 
+import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -27,13 +28,26 @@ import java.security.KeyStore
 import java.time.Instant
 import java.security.spec.ECGenParameterSpec
 
-class SecurityBridge {
+class SecurityBridge(
+    private val context: Context
+) {
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val IDENTITY_ALIAS = "rakshasetu_identity"
         private const val EC_CURVE = "secp256r1"
+
+        // Number of one-time pre-keys we want available locally.
+        private const val ONE_TIME_PRE_KEY_COUNT = 10
+
+        // IDs used for the long-lived signed and Kyber pre-keys.
+        private const val SIGNED_PRE_KEY_ID = 1
+        private const val KYBER_PRE_KEY_ID = 1
     }
+
+    // ---------------------------------------------------------------------
+    // Existing libsignal verification
+    // ---------------------------------------------------------------------
 
     fun verifyLibsignal(): String {
         return try {
@@ -48,16 +62,210 @@ class SecurityBridge {
                 SignalProtocolAddress("rakshasetu_node", 1)
 
             "libsignal dependency verified:\n" +
-                "• Version: 0.86.9\n" +
-                "• Registration ID: $registrationId\n" +
-                "• Protocol Address: ${address.name}:${address.deviceId}\n" +
-                "• Native JNI binary loaded successfully"
+                "â€¢ Version: 0.86.9\n" +
+                "â€¢ Registration ID: $registrationId\n" +
+                "â€¢ Protocol Address: ${address.name}:${address.deviceId}\n" +
+                "â€¢ Native JNI binary loaded successfully"
 
         } catch (e: Throwable) {
             "libsignal verification error: " +
                 "${e.javaClass.simpleName} - ${e.localizedMessage}"
         }
     }
+
+    // ---------------------------------------------------------------------
+    // Persistent Signal identity + pre-key initialization
+    // ---------------------------------------------------------------------
+
+    /**
+     * Initializes or reuses persistent Signal Protocol state.
+     *
+     * This creates:
+     *
+     * - persistent libsignal identity
+     * - persistent registration ID
+     * - 10 one-time pre-keys
+     * - one signed pre-key
+     * - one Kyber pre-key
+     *
+     * Existing records are reused instead of being regenerated.
+     *
+     * IMPORTANT:
+     * PersistentSignalProtocolStore currently uses app-private files
+     * without encryption at rest. Storage hardening is a later step.
+     */
+    fun initializeSignalPreKeys(): String {
+        return try {
+
+            SignalProtocolLoggerProvider.setProvider(
+                AndroidSignalProtocolLogger()
+            )
+
+            // ------------------------------------------------------------
+            // Create a candidate identity and registration ID.
+            //
+            // PersistentSignalProtocolStore will keep the existing
+            // identity/registration ID if they already exist.
+            // ------------------------------------------------------------
+
+            val candidateIdentity =
+                IdentityKeyPair.generate()
+
+            val candidateRegistrationId =
+                KeyHelper.generateRegistrationId(false)
+
+            val signalStore =
+                PersistentSignalProtocolStore(
+                    context,
+                    candidateIdentity,
+                    candidateRegistrationId
+                )
+
+            // Read the actual persisted identity and registration ID.
+            val identity =
+                signalStore.getIdentityKeyPair()
+
+            val registrationId =
+                signalStore.getLocalRegistrationId()
+
+            // ------------------------------------------------------------
+            // One-time pre-keys
+            // ------------------------------------------------------------
+
+            var createdPreKeys = 0
+            var reusedPreKeys = 0
+
+            for (preKeyId in 1..ONE_TIME_PRE_KEY_COUNT) {
+
+                if (signalStore.containsPreKey(preKeyId)) {
+
+                    reusedPreKeys++
+
+                } else {
+
+                    val preKeyPair =
+                        ECKeyPair.generate()
+
+                    val preKeyRecord =
+                        PreKeyRecord(
+                            preKeyId,
+                            preKeyPair
+                        )
+
+                    signalStore.storePreKey(
+                        preKeyId,
+                        preKeyRecord
+                    )
+
+                    createdPreKeys++
+                }
+            }
+
+            // ------------------------------------------------------------
+            // Signed pre-key
+            // ------------------------------------------------------------
+
+            val signedPreKeyStatus: String
+
+            if (
+                signalStore.containsSignedPreKey(
+                    SIGNED_PRE_KEY_ID
+                )
+            ) {
+
+                signedPreKeyStatus = "reused"
+
+            } else {
+
+                val signedPreKeyPair =
+                    ECKeyPair.generate()
+
+                val signedPreKeySignature =
+                    identity.privateKey.calculateSignature(
+                        signedPreKeyPair.publicKey.serialize()
+                    )
+
+                val signedPreKeyRecord =
+                    SignedPreKeyRecord(
+                        SIGNED_PRE_KEY_ID,
+                        Instant.now().toEpochMilli(),
+                        signedPreKeyPair,
+                        signedPreKeySignature
+                    )
+
+                signalStore.storeSignedPreKey(
+                    SIGNED_PRE_KEY_ID,
+                    signedPreKeyRecord
+                )
+
+                signedPreKeyStatus = "created"
+            }
+
+            // ------------------------------------------------------------
+            // Kyber pre-key
+            // ------------------------------------------------------------
+
+            val kyberPreKeyStatus: String
+
+            if (
+                signalStore.containsKyberPreKey(
+                    KYBER_PRE_KEY_ID
+                )
+            ) {
+
+                kyberPreKeyStatus = "reused"
+
+            } else {
+
+                val kyberKeyPair =
+                    KEMKeyPair.generate(
+                        KEMKeyType.KYBER_1024
+                    )
+
+                val kyberSignature =
+                    identity.privateKey.calculateSignature(
+                        kyberKeyPair.publicKey.serialize()
+                    )
+
+                val kyberPreKeyRecord =
+                    KyberPreKeyRecord(
+                        KYBER_PRE_KEY_ID,
+                        Instant.now().toEpochMilli(),
+                        kyberKeyPair,
+                        kyberSignature
+                    )
+
+                signalStore.storeKyberPreKey(
+                    KYBER_PRE_KEY_ID,
+                    kyberPreKeyRecord
+                )
+
+                kyberPreKeyStatus = "created"
+            }
+
+            // ------------------------------------------------------------
+            // Return initialization status to Flutter.
+            // ------------------------------------------------------------
+
+            "Signal pre-key initialization passed:\n" +
+                "â€¢ Registration ID: $registrationId\n" +
+                "â€¢ Identity: persistent\n" +
+                "â€¢ One-time pre-keys created: $createdPreKeys\n" +
+                "â€¢ One-time pre-keys reused: $reusedPreKeys\n" +
+                "â€¢ Signed pre-key: $signedPreKeyStatus\n" +
+                "â€¢ Kyber pre-key: $kyberPreKeyStatus\n" +
+                "â€¢ Persistent store initialized successfully"
+
+        } catch (e: Throwable) {
+
+            "Signal pre-key initialization error: " +
+                "${e.javaClass.simpleName} - ${e.localizedMessage}"
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Existing Alice -> Bob libsignal E2EE proof
+    // ---------------------------------------------------------------------
 
     /**
      * Runs a local Alice -> Bob libsignal encryption/decryption proof.
@@ -272,12 +480,12 @@ class SecurityBridge {
             }
 
             "libsignal E2EE proof passed:\n" +
-                "• Alice session established\n" +
-                "• Bob pre-key bundle processed\n" +
-                "• Message encrypted successfully\n" +
-                "• Ciphertext type: ${ciphertext.type}\n" +
-                "• Message decrypted successfully\n" +
-                "• Plaintext integrity verified"
+                "â€¢ Alice session established\n" +
+                "â€¢ Bob pre-key bundle processed\n" +
+                "â€¢ Message encrypted successfully\n" +
+                "â€¢ Ciphertext type: ${ciphertext.type}\n" +
+                "â€¢ Message decrypted successfully\n" +
+                "â€¢ Plaintext integrity verified"
 
         } catch (e: Throwable) {
 
@@ -285,6 +493,10 @@ class SecurityBridge {
                 "${e.javaClass.simpleName} - ${e.localizedMessage}"
         }
     }
+
+    // ---------------------------------------------------------------------
+    // Flutter MethodChannel
+    // ---------------------------------------------------------------------
 
     fun handleMethodCall(
         call: MethodCall,
@@ -317,7 +529,17 @@ class SecurityBridge {
             }
 
             // ------------------------------------------------------------
-            // New actual Alice -> Bob E2EE proof
+            // Persistent identity + pre-key initialization
+            // ------------------------------------------------------------
+
+            "initializeSignalPreKeys" -> {
+                result.success(
+                    initializeSignalPreKeys()
+                )
+            }
+
+            // ------------------------------------------------------------
+            // Existing actual Alice -> Bob E2EE proof
             // ------------------------------------------------------------
 
             "runLibsignalE2eeProof" -> {
