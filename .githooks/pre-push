@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+node scripts/update-repo-map.mjs
+
+if ! git diff --quiet repo-map/index.html; then
+  echo "repo-map/index.html was out of date and has been regenerated; commit it and push again"
+  exit 1
+fi

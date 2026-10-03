@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RakshaSetu — Dynamic Repository Map</title>
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: 'dark',
+      themeVariables: {
+        darkMode: true,
+        background: '#0f172a',
+        primaryColor: '#1e293b',
+        primaryTextColor: '#f8fafc',
+        primaryBorderColor: '#3b82f6',
+        lineColor: '#64748b',
+        secondaryColor: '#334155',
+        tertiaryColor: '#1e293b'
+      }
+    });
+  </script>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card-bg: #111827;
+      --border: #1f2937;
+      --text: #e5e7eb;
+      --text-muted: #9ca3af;
+      --accent: #3b82f6;
+      --accent-hover: #60a5fa;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding: 2rem;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1.5rem;
+      margin-bottom: 2rem;
+    }
+    h1 { font-size: 2rem; font-weight: 700; color: #fff; margin-bottom: 0.5rem; }
+    .badge {
+      display: inline-block;
+      padding: 0.25rem 0.6rem;
+      font-size: 0.75rem;
+      font-weight: 600;
+      border-radius: 9999px;
+      margin-right: 0.5rem;
+    }
+    .badge-blue { background: #1e3a8a; color: #93c5fd; }
+    .badge-green { background: #064e3b; color: #6ee7b7; }
+    .badge-amber { background: #78350f; color: #fde68a; }
+    .meta-bar {
+      margin-top: 1rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.5rem;
+      font-size: 0.875rem;
+      color: var(--text-muted);
+    }
+    .meta-item strong { color: var(--text); }
+    section {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 1.5rem;
+      margin-bottom: 2rem;
+    }
+    h2 {
+      font-size: 1.25rem;
+      font-weight: 600;
+      color: #f3f4f6;
+      margin-bottom: 1rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.875rem;
+      margin-top: 0.5rem;
+    }
+    th, td {
+      padding: 0.75rem;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      color: var(--text-muted);
+      font-weight: 600;
+      background: #182234;
+    }
+    tr:hover { background: #1a2234; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.8125rem;
+      background: #1f2937;
+      padding: 0.15rem 0.35rem;
+      border-radius: 0.25rem;
+      color: #93c5fd;
+    }
+    .method-badge {
+      display: inline-block;
+      padding: 0.15rem 0.45rem;
+      font-size: 0.75rem;
+      font-weight: 700;
+      border-radius: 0.25rem;
+      font-family: monospace;
+    }
+    .get { background: #065f46; color: #a7f3d0; }
+    .post { background: #1e40af; color: #bfdbfe; }
+    .delete { background: #991b1b; color: #fecaca; }
+    .mermaid-box {
+      background: #0d131f;
+      padding: 1.5rem;
+      border-radius: 0.5rem;
+      overflow-x: auto;
+      margin-top: 1rem;
+      border: 1px solid var(--border);
+    }
+    .file-tree {
+      font-family: monospace;
+      font-size: 0.875rem;
+    }
+    .tree-folder {
+      margin-bottom: 1rem;
+    }
+    .tree-folder-title {
+      font-weight: bold;
+      color: #60a5fa;
+      margin-bottom: 0.25rem;
+    }
+    .tree-list {
+      list-style: none;
+      padding-left: 1.5rem;
+    }
+    .tree-list li {
+      padding: 0.1rem 0;
+      color: #cbd5e1;
+    }
+    .collapsed-badge {
+      color: var(--amber);
+      font-style: italic;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>RakshaSetu Repository Architecture Map</h1>
+    <p style="color: var(--text-muted);">
+      Deterministic architectural inventory, dependency graphs, data models, and verified implementation status.
+    </p>
+    <div class="meta-bar">
+      <div class="meta-item">Generated from commit: <code>0da14740ac38768ffaa182f97e40d8c3927c3602</code></div>
+      <div class="meta-item">Generated at: <strong>2026-10-03 20:31:45 +0530</strong></div>
+      <div class="meta-item">Total Commits: <strong>45</strong></div>
+      <div class="meta-item">Total Tracked Files: <strong>239</strong></div>
+    </div>
+  </header>
+
+  <!-- High-Level Overview -->
+  <section>
+    <h2>Repository Architecture Overview</h2>
+    <div class="mermaid-box">
+      <pre class="mermaid">
+graph TD
+  Root["RakshaSetu Root"]
+  Root --> Backend["backend/ (Express, Prisma, PostgreSQL)"]
+  Root --> Dashboard["dashboard/ (React, Vite, Tailwind)"]
+  Root --> WSGateway["ws-gateway/ (WebSocket Server, pg pool)"]
+  Root --> Mobile["mobile/ (Flutter Client)"]
+  Root --> DB["db/ (Schema proposals, ERD)"]
+  Root --> Docs["docs/ (API & WS contracts)"]
+  Backend --> DBPostgres["PostgreSQL (raksha_setu)"]
+  WSGateway --> DBPostgres
+  Dashboard --> Backend
+  Mobile --> Backend
+  Mobile --> WSGateway
+      </pre>
+    </div>
+  </section>
+
+  <!-- Git Activity & Authors -->
+  <section>
+    <h2>Git Telemetry & Authors</h2>
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem;">
+      <div>
+        <h3 style="font-size: 1rem; margin-bottom: 0.5rem; color: #94a3b8;">Author Commit Distribution</h3>
+        <table>
+          <thead>
+            <tr><th>Author</th><th>Commits</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Shantanu Kakad</td><td><strong>24</strong></td></tr><tr><td>sam2007-ioit</td><td><strong>12</strong></td></tr><tr><td>Pruthviraj Kharade</td><td><strong>9</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div>
+        <h3 style="font-size: 1rem; margin-bottom: 0.5rem; color: #94a3b8;">Last Commit per Top-Level Path</h3>
+        <table>
+          <thead>
+            <tr><th>Path</th><th>Commit</th><th>Message</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+                  <td><code>.githooks</code></td>
+                  <td><code>-</code></td>
+                  <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">-</td>
+                </tr><tr>
+                  <td><code>.gitignore</code></td>
+                  <td><code>a02f819</code></td>
+                  <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Add backend setup with Docker and documentation</td>
+                </tr><tr>
+                  <td><code>README.md</code></td>
+                  <td><code>3cf6efe</code></td>
+                  <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">feat: console OTP as production-ready delivery mechanism</td>
+                </tr><tr>
+                  <td><code>backend</code></td>
+                  <td><code>61ce58b</code></td>
+                  <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">feat(backend): configurable auth rate limits via env</td>
+                </tr><tr>
+                  <td><code>dashboard</code></td>
+                  <td><code>0da1474</code></td>
+                  <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">fix(dashboard): center demo OTP box text</td>
+                </tr><tr>
+                  <td><code>db</code></td>
+                  <td><code>4d26486</code></td>
+                  <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">feat(ws-gateway): add realtime messaging gateway</td>
+                </tr><tr>
+                  <td><code>docker-compose.yml</code></td>
+                  <td><code>61ce58b</code></td>
+                  <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">feat(backend): configurable auth rate limits via env</td>
+                </tr><tr>
+                  <td><code>docs</code></td>
+                  <td><code>a9030ad</code></td>
+                  <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Merge remote-tracking branch 'origin/main' into feat/ws-gateway-stage4</td>
+                </tr><tr>
+                  <td><code>mobile</code></td>
+                  <td><code>643ca5c</code></td>
+                  <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">merge: incorporate Flutter mobile app and shared API contract doc</td>
+                </tr><tr>
+                  <td><code>package.json</code></td>
+                  <td><code>def0f99</code></td>
+                  <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Add message encryption function</td>
+                </tr><tr>
+                  <td><code>repo-map</code></td>
+                  <td><code>-</code></td>
+                  <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">-</td>
+                </tr><tr>
+                  <td><code>scripts</code></td>
+                  <td><code>-</code></td>
+                  <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">-</td>
+                </tr><tr>
+                  <td><code>ws-gateway</code></td>
+                  <td><code>55581de</code></td>
+                  <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">ws-gateway: fix pre-auth set cleanup, add leak diagnostics and tests</td>
+                </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Verified Subsystems -->
+  <section>
+    <h2>Subsystem Implementation Status (Automated Check Rules)</h2>
+    <table>
+      <thead>
+        <tr><th>Subsystem</th><th>Detection Rule</th><th>Status</th><th>Details</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>WebSocket Gateway</strong></td>
+          <td><code>ws-gateway/</code> present in git files</td>
+          <td><span class="badge badge-green">PRESENT</span></td>
+          <td>Realtime duplex messaging server, connection registry, pg LISTEN/NOTIFY</td>
+        </tr>
+        <tr>
+          <td><strong>Database Migrations</strong></td>
+          <td><code>backend/prisma/migrations/</code> present in git</td>
+          <td><span class="badge badge-green">PRESENT</span></td>
+          <td>5 migration(s) deployed: users, OTP, refresh tokens, group keys, gateway additive</td>
+        </tr>
+        <tr>
+          <td><strong>Container Orchestration</strong></td>
+          <td><code>docker-compose.yml</code> present</td>
+          <td><span class="badge badge-green">PRESENT</span></td>
+          <td>db (PostgreSQL 16) and backend service with healthcheck & 127.0.0.1 port binding</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- Not Implemented Yet Section -->
+  <section>
+    <h2>Pending / Not Implemented Yet (Automated Presence Checks)</h2>
+    <table>
+      <thead>
+        <tr><th>Feature Component</th><th>Verification Check</th><th>Status</th><th>Diagnostics</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+              <td><strong>Mobile App Business Logic & UI</strong></td>
+              <td><code>mobile/lib has more than main.dart</code></td>
+              <td><span class="badge badge-amber">PENDING</span></td>
+              <td>Only initial scaffold main.dart is present</td>
+            </tr><tr>
+              <td><strong>Android Screen Capture Prevention (DLP)</strong></td>
+              <td><code>FLAG_SECURE string in mobile/android sources</code></td>
+              <td><span class="badge badge-amber">PENDING</span></td>
+              <td>No FLAG_SECURE window flag found in mobile/android</td>
+            </tr><tr>
+              <td><strong>WireGuard VPN Tunnel Profiles</strong></td>
+              <td><code>wg*.conf present in repository</code></td>
+              <td><span class="badge badge-amber">PENDING</span></td>
+              <td>No WireGuard profile configurations found</td>
+            </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- REST Routes -->
+  <section>
+    <h2>Backend REST API Routes (Parsed from Express Routers)</h2>
+    <table>
+      <thead>
+        <tr><th>Method</th><th>Route</th><th>Authentication</th><th>Router File</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+              <td><span class="method-badge get">GET</span></td>
+              <td><code>/health</code></td>
+              <td>Public</td>
+              <td><code>backend/src/routes/health.routes.ts</code></td>
+            </tr><tr>
+              <td><span class="method-badge post">POST</span></td>
+              <td><code>/register</code></td>
+              <td>Public</td>
+              <td><code>backend/src/routes/auth.routes.ts</code></td>
+            </tr><tr>
+              <td><span class="method-badge post">POST</span></td>
+              <td><code>/request-otp</code></td>
+              <td>Public</td>
+              <td><code>backend/src/routes/auth.routes.ts</code></td>
+            </tr><tr>
+              <td><span class="method-badge post">POST</span></td>
+              <td><code>/login</code></td>
+              <td>Public</td>
+              <td><code>backend/src/routes/auth.routes.ts</code></td>
+            </tr><tr>
+              <td><span class="method-badge post">POST</span></td>
+              <td><code>/refresh-token</code></td>
+              <td>Public</td>
+              <td><code>backend/src/routes/auth.routes.ts</code></td>
+            </tr><tr>
+              <td><span class="method-badge post">POST</span></td>
+              <td><code>/logout</code></td>
+              <td>Public</td>
+              <td><code>backend/src/routes/auth.routes.ts</code></td>
+            </tr><tr>
+              <td><span class="method-badge get">GET</span></td>
+              <td><code>/admin/verification-queue</code></td>
+              <td>ADMIN (JWT)</td>
+              <td><code>backend/src/routes/admin.routes.ts</code></td>
+            </tr><tr>
+              <td><span class="method-badge post">POST</span></td>
+              <td><code>/admin/approve/:id</code></td>
+              <td>ADMIN (JWT)</td>
+              <td><code>backend/src/routes/admin.routes.ts</code></td>
+            </tr><tr>
+              <td><span class="method-badge get">GET</span></td>
+              <td><code>/groups/</code></td>
+              <td>ADMIN (JWT)</td>
+              <td><code>backend/src/routes/group.routes.ts</code></td>
+            </tr><tr>
+              <td><span class="method-badge post">POST</span></td>
+              <td><code>/groups/</code></td>
+              <td>ADMIN (JWT)</td>
+              <td><code>backend/src/routes/group.routes.ts</code></td>
+            </tr><tr>
+              <td><span class="method-badge post">POST</span></td>
+              <td><code>/groups/:id/members</code></td>
+              <td>ADMIN (JWT)</td>
+              <td><code>backend/src/routes/group.routes.ts</code></td>
+            </tr><tr>
+              <td><span class="method-badge get">GET</span></td>
+              <td><code>/groups/:id/members/:userId/key</code></td>
+              <td>ADMIN (JWT)</td>
+              <td><code>backend/src/routes/group.routes.ts</code></td>
+            </tr><tr>
+              <td><span class="method-badge delete">DELETE</span></td>
+              <td><code>/groups/:id/members/:userId</code></td>
+              <td>ADMIN (JWT)</td>
+              <td><code>backend/src/routes/group.routes.ts</code></td>
+            </tr><tr>
+              <td><span class="method-badge get">GET</span></td>
+              <td><code>/audit-log/</code></td>
+              <td>ADMIN (JWT)</td>
+              <td><code>backend/src/routes/audit.routes.ts</code></td>
+            </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- Data Model ERD -->
+  <section>
+    <h2>Relational Data Model (11 Models from Prisma)</h2>
+    <div class="mermaid-box">
+      <pre class="mermaid">
+erDiagram
+  User ||--o{ VerificationRequest : "submits/reviews"
+  User ||--o{ Group : "creates"
+  User ||--o{ GroupMember : "belongs to"
+  Group ||--o{ GroupMember : "has members"
+  User ||--o{ Message : "sends/receives"
+  Group ||--o{ Message : "contains"
+  Message ||--o{ MessageDelivery : "delivers to"
+  User ||--o{ MessageDelivery : "receives"
+  User ||--o| SenderCounter : "maintains"
+  User ||--o{ SignedPrekey : "publishes"
+  User ||--o{ OneTimePrekey : "publishes"
+  User ||--o{ AuditLog : "initiates"
+  User ||--o{ RefreshToken : "holds"
+  User {
+String id PK
+String servicePpoId UK
+String name
+String phone UK
+UserStatus status
+UserRole role
+Bytes publicIdentityKey
+DateTime createdAt
+  }
+  VerificationRequest {
+String id PK
+String userId
+DateTime submittedAt
+String reviewedBy
+VerificationDecision decision
+String otpHash
+DateTime otpExpiresAt
+  }
+  Group {
+String id PK
+String name
+String createdBy
+Bytes groupKeyWrappedDefault
+DateTime createdAt
+  }
+  GroupMember {
+String groupId
+String userId
+Bytes wrappedGroupKey
+DateTime joinedAt
+  }
+  Message {
+String id PK
+String clientMsgId
+String senderId
+String groupId
+String recipientId
+Int msgType
+BigInt senderCounter
+BigInt seq UK
+String deviceId
+Bytes ciphertext
+Bytes ratchetHeader
+DateTime sentAt
+DateTime deliveredAt
+  }
+  MessageDelivery {
+String messageId
+String recipientId
+DateTime deliveredAt
+  }
+  SenderCounter {
+String senderId PK
+BigInt lastCounter
+  }
+  SignedPrekey {
+String id PK
+String userId
+Int keyId
+Bytes publicKey
+Bytes signature
+DateTime createdAt
+  }
+  OneTimePrekey {
+String id PK
+String userId
+Int keyId
+Bytes publicKey
+DateTime createdAt
+  }
+  AuditLog {
+String id PK
+String actorId
+String action
+String targetId
+DateTime timestamp
+  }
+  RefreshToken {
+String id PK
+String userId
+String tokenHash UK
+DateTime expiresAt
+DateTime revokedAt
+DateTime createdAt
+  }
+      </pre>
+    </div>
+  </section>
+
+  <!-- Import Graphs -->
+  <section>
+    <h2>Backend & WebSocket Gateway Import Dependency Graph</h2>
+    <div class="mermaid-box">
+      <pre class="mermaid">
+graph TD
+  subgraph "Backend API (backend/src)"
+    b_backend_src_app_ts["app.ts"]
+    b_backend_src_config_env_ts["config/env.ts"]
+    b_backend_src_errors_app_error_ts["errors/app-error.ts"]
+    b_backend_src_middleware_error_handler_ts["middleware/error-handler.ts"]
+    b_backend_src_routes_admin_routes_ts["routes/admin.routes.ts"]
+    b_backend_src_routes_audit_routes_ts["routes/audit.routes.ts"]
+    b_backend_src_routes_auth_routes_ts["routes/auth.routes.ts"]
+    b_backend_src_routes_group_routes_ts["routes/group.routes.ts"]
+    b_backend_src_routes_health_routes_ts["routes/health.routes.ts"]
+    b_backend_src_config_prisma_ts["config/prisma.ts"]
+    b_backend_src_controllers_admin_controller_ts["controllers/admin.controller.ts"]
+    b_backend_src_utils_otp_ts["utils/otp.ts"]
+    b_backend_src_controllers_audit_controller_ts["controllers/audit.controller.ts"]
+    b_backend_src_controllers_auth_controller_ts["controllers/auth.controller.ts"]
+    b_backend_src_utils_cookie_ts["utils/cookie.ts"]
+    b_backend_src_controllers_group_controller_ts["controllers/group.controller.ts"]
+    b_backend_src_controllers_registration_controller_ts["controllers/registration.controller.ts"]
+    b_backend_src_middleware_async_handler_ts["middleware/async-handler.ts"]
+    b_backend_src_middleware_auth_ts["middleware/auth.ts"]
+    b_backend_src_middleware_role_ts["middleware/role.ts"]
+    b_backend_src_server_ts["server.ts"]
+    b_backend_src_types_express_d_ts["types/express.d.ts"]
+    b_backend_src_app_ts --> b_backend_src_config_env_ts
+    b_backend_src_app_ts --> b_backend_src_errors_app_error_ts
+    b_backend_src_app_ts --> b_backend_src_middleware_error_handler_ts
+    b_backend_src_app_ts --> b_backend_src_routes_admin_routes_ts
+    b_backend_src_app_ts --> b_backend_src_routes_audit_routes_ts
+    b_backend_src_app_ts --> b_backend_src_routes_auth_routes_ts
+    b_backend_src_app_ts --> b_backend_src_routes_group_routes_ts
+    b_backend_src_app_ts --> b_backend_src_routes_health_routes_ts
+    b_backend_src_controllers_admin_controller_ts --> b_backend_src_config_env_ts
+    b_backend_src_controllers_admin_controller_ts --> b_backend_src_config_prisma_ts
+    b_backend_src_controllers_admin_controller_ts --> b_backend_src_errors_app_error_ts
+    b_backend_src_controllers_admin_controller_ts --> b_backend_src_utils_otp_ts
+    b_backend_src_controllers_audit_controller_ts --> b_backend_src_config_prisma_ts
+    b_backend_src_controllers_auth_controller_ts --> b_backend_src_config_env_ts
+    b_backend_src_controllers_auth_controller_ts --> b_backend_src_config_prisma_ts
+    b_backend_src_controllers_auth_controller_ts --> b_backend_src_errors_app_error_ts
+    b_backend_src_controllers_auth_controller_ts --> b_backend_src_utils_cookie_ts
+    b_backend_src_controllers_auth_controller_ts --> b_backend_src_utils_otp_ts
+    b_backend_src_controllers_group_controller_ts --> b_backend_src_config_prisma_ts
+    b_backend_src_controllers_group_controller_ts --> b_backend_src_errors_app_error_ts
+    b_backend_src_controllers_registration_controller_ts --> b_backend_src_config_prisma_ts
+    b_backend_src_controllers_registration_controller_ts --> b_backend_src_errors_app_error_ts
+    b_backend_src_middleware_auth_ts --> b_backend_src_config_env_ts
+    b_backend_src_middleware_auth_ts --> b_backend_src_errors_app_error_ts
+    b_backend_src_middleware_error_handler_ts --> b_backend_src_config_env_ts
+    b_backend_src_middleware_error_handler_ts --> b_backend_src_errors_app_error_ts
+    b_backend_src_middleware_role_ts --> b_backend_src_errors_app_error_ts
+    b_backend_src_routes_admin_routes_ts --> b_backend_src_controllers_admin_controller_ts
+    b_backend_src_routes_admin_routes_ts --> b_backend_src_middleware_async_handler_ts
+    b_backend_src_routes_admin_routes_ts --> b_backend_src_middleware_auth_ts
+    b_backend_src_routes_admin_routes_ts --> b_backend_src_middleware_role_ts
+    b_backend_src_routes_audit_routes_ts --> b_backend_src_controllers_audit_controller_ts
+    b_backend_src_routes_audit_routes_ts --> b_backend_src_middleware_async_handler_ts
+    b_backend_src_routes_audit_routes_ts --> b_backend_src_middleware_auth_ts
+    b_backend_src_routes_audit_routes_ts --> b_backend_src_middleware_role_ts
+    b_backend_src_routes_auth_routes_ts --> b_backend_src_config_env_ts
+    b_backend_src_routes_auth_routes_ts --> b_backend_src_controllers_auth_controller_ts
+    b_backend_src_routes_auth_routes_ts --> b_backend_src_controllers_registration_controller_ts
+    b_backend_src_routes_auth_routes_ts --> b_backend_src_middleware_async_handler_ts
+    b_backend_src_routes_group_routes_ts --> b_backend_src_controllers_group_controller_ts
+    b_backend_src_routes_group_routes_ts --> b_backend_src_middleware_async_handler_ts
+    b_backend_src_routes_group_routes_ts --> b_backend_src_middleware_auth_ts
+    b_backend_src_routes_group_routes_ts --> b_backend_src_middleware_role_ts
+    b_backend_src_server_ts --> b_backend_src_app_ts
+    b_backend_src_server_ts --> b_backend_src_config_env_ts
+    b_backend_src_utils_cookie_ts --> b_backend_src_config_env_ts
+    b_backend_src_utils_otp_ts --> b_backend_src_config_env_ts
+  end
+  subgraph "WebSocket Gateway (ws-gateway/src)"
+    w_ws_gateway_src_auth_jwt_ts["auth/jwt.ts"]
+    w_ws_gateway_src_types_index_ts["types/index.ts"]
+    w_ws_gateway_src_config_env_ts["config/env.ts"]
+    w_ws_gateway_src_config_logger_ts["config/logger.ts"]
+    w_ws_gateway_src_db_pool_ts["db/pool.ts"]
+    w_ws_gateway_src_handlers_messages_ts["handlers/messages.ts"]
+    w_ws_gateway_src_server_app_ts["server/app.ts"]
+    w_ws_gateway_src_server_registry_ts["server/registry.ts"]
+    w_ws_gateway_src_server_pubsub_ts["server/pubsub.ts"]
+    w_ws_gateway_src_server_index_ts["server/index.ts"]
+    w_ws_gateway_src_auth_jwt_ts --> w_ws_gateway_src_types_index_ts
+    w_ws_gateway_src_config_logger_ts --> w_ws_gateway_src_config_env_ts
+    w_ws_gateway_src_db_pool_ts --> w_ws_gateway_src_config_logger_ts
+    w_ws_gateway_src_handlers_messages_ts --> w_ws_gateway_src_config_logger_ts
+    w_ws_gateway_src_handlers_messages_ts --> w_ws_gateway_src_server_app_ts
+    w_ws_gateway_src_handlers_messages_ts --> w_ws_gateway_src_types_index_ts
+    w_ws_gateway_src_server_app_ts --> w_ws_gateway_src_auth_jwt_ts
+    w_ws_gateway_src_server_app_ts --> w_ws_gateway_src_config_logger_ts
+    w_ws_gateway_src_server_app_ts --> w_ws_gateway_src_config_env_ts
+    w_ws_gateway_src_server_app_ts --> w_ws_gateway_src_handlers_messages_ts
+    w_ws_gateway_src_server_app_ts --> w_ws_gateway_src_server_registry_ts
+    w_ws_gateway_src_server_app_ts --> w_ws_gateway_src_server_pubsub_ts
+    w_ws_gateway_src_server_app_ts --> w_ws_gateway_src_types_index_ts
+    w_ws_gateway_src_server_index_ts --> w_ws_gateway_src_config_env_ts
+    w_ws_gateway_src_server_index_ts --> w_ws_gateway_src_config_logger_ts
+    w_ws_gateway_src_server_index_ts --> w_ws_gateway_src_db_pool_ts
+    w_ws_gateway_src_server_index_ts --> w_ws_gateway_src_server_app_ts
+    w_ws_gateway_src_server_pubsub_ts --> w_ws_gateway_src_config_env_ts
+    w_ws_gateway_src_server_pubsub_ts --> w_ws_gateway_src_config_logger_ts
+    w_ws_gateway_src_server_pubsub_ts --> w_ws_gateway_src_types_index_ts
+    w_ws_gateway_src_server_pubsub_ts --> w_ws_gateway_src_server_app_ts
+    w_ws_gateway_src_server_pubsub_ts --> w_ws_gateway_src_server_registry_ts
+    w_ws_gateway_src_server_registry_ts --> w_ws_gateway_src_config_logger_ts
+    w_ws_gateway_src_server_registry_ts --> w_ws_gateway_src_server_app_ts
+  end
+      </pre>
+    </div>
+  </section>
+
+  <section>
+    <h2>Dashboard Component Import Dependency Graph</h2>
+    <div class="mermaid-box">
+      <pre class="mermaid">
+graph TD
+  subgraph "Dashboard (dashboard/src)"
+    d_dashboard_src_App_tsx["App.tsx"]
+    d_dashboard_src_context_AuthContext_tsx["context/AuthContext.tsx"]
+    d_dashboard_src_components_ProtectedRoute_tsx["components/ProtectedRoute.tsx"]
+    d_dashboard_src_components_Layout_tsx["components/Layout.tsx"]
+    d_dashboard_src_pages_LoginPage_tsx["pages/LoginPage.tsx"]
+    d_dashboard_src_pages_VerificationQueuePage_tsx["pages/VerificationQueuePage.tsx"]
+    d_dashboard_src_pages_GroupsPage_tsx["pages/GroupsPage.tsx"]
+    d_dashboard_src_pages_AuditLogPage_tsx["pages/AuditLogPage.tsx"]
+    d_dashboard_src_api_admin_api_ts["api/admin.api.ts"]
+    d_dashboard_src_api_client_ts["api/client.ts"]
+    d_dashboard_src_types_index_ts["types/index.ts"]
+    d_dashboard_src_api_audit_api_ts["api/audit.api.ts"]
+    d_dashboard_src_api_auth_api_ts["api/auth.api.ts"]
+    d_dashboard_src_api_groups_api_ts["api/groups.api.ts"]
+    d_dashboard_src_components_ConfirmModal_tsx["components/ConfirmModal.tsx"]
+    d_dashboard_src_components_Modal_tsx["components/Modal.tsx"]
+    d_dashboard_src_components_Pagination_tsx["components/Pagination.tsx"]
+    d_dashboard_src_components_StatusBadge_tsx["components/StatusBadge.tsx"]
+    d_dashboard_src_main_tsx["main.tsx"]
+    d_dashboard_src_vite_env_d_ts["vite-env.d.ts"]
+    d_dashboard_src_App_tsx --> d_dashboard_src_context_AuthContext_tsx
+    d_dashboard_src_App_tsx --> d_dashboard_src_components_ProtectedRoute_tsx
+    d_dashboard_src_App_tsx --> d_dashboard_src_components_Layout_tsx
+    d_dashboard_src_App_tsx --> d_dashboard_src_pages_LoginPage_tsx
+    d_dashboard_src_App_tsx --> d_dashboard_src_pages_VerificationQueuePage_tsx
+    d_dashboard_src_App_tsx --> d_dashboard_src_pages_GroupsPage_tsx
+    d_dashboard_src_App_tsx --> d_dashboard_src_pages_AuditLogPage_tsx
+    d_dashboard_src_api_admin_api_ts --> d_dashboard_src_api_client_ts
+    d_dashboard_src_api_admin_api_ts --> d_dashboard_src_types_index_ts
+    d_dashboard_src_api_audit_api_ts --> d_dashboard_src_api_client_ts
+    d_dashboard_src_api_audit_api_ts --> d_dashboard_src_types_index_ts
+    d_dashboard_src_api_auth_api_ts --> d_dashboard_src_api_client_ts
+    d_dashboard_src_api_auth_api_ts --> d_dashboard_src_types_index_ts
+    d_dashboard_src_api_client_ts --> d_dashboard_src_types_index_ts
+    d_dashboard_src_api_groups_api_ts --> d_dashboard_src_api_client_ts
+    d_dashboard_src_api_groups_api_ts --> d_dashboard_src_types_index_ts
+    d_dashboard_src_components_ConfirmModal_tsx --> d_dashboard_src_components_Modal_tsx
+    d_dashboard_src_components_Layout_tsx --> d_dashboard_src_context_AuthContext_tsx
+    d_dashboard_src_components_Pagination_tsx --> d_dashboard_src_types_index_ts
+    d_dashboard_src_components_ProtectedRoute_tsx --> d_dashboard_src_context_AuthContext_tsx
+    d_dashboard_src_context_AuthContext_tsx --> d_dashboard_src_types_index_ts
+    d_dashboard_src_context_AuthContext_tsx --> d_dashboard_src_api_auth_api_ts
+    d_dashboard_src_context_AuthContext_tsx --> d_dashboard_src_api_client_ts
+    d_dashboard_src_main_tsx --> d_dashboard_src_App_tsx
+    d_dashboard_src_pages_AuditLogPage_tsx --> d_dashboard_src_api_audit_api_ts
+    d_dashboard_src_pages_AuditLogPage_tsx --> d_dashboard_src_types_index_ts
+    d_dashboard_src_pages_AuditLogPage_tsx --> d_dashboard_src_components_Pagination_tsx
+    d_dashboard_src_pages_GroupsPage_tsx --> d_dashboard_src_api_groups_api_ts
+    d_dashboard_src_pages_GroupsPage_tsx --> d_dashboard_src_types_index_ts
+    d_dashboard_src_pages_GroupsPage_tsx --> d_dashboard_src_components_Modal_tsx
+    d_dashboard_src_pages_GroupsPage_tsx --> d_dashboard_src_components_ConfirmModal_tsx
+    d_dashboard_src_pages_LoginPage_tsx --> d_dashboard_src_context_AuthContext_tsx
+    d_dashboard_src_pages_VerificationQueuePage_tsx --> d_dashboard_src_api_admin_api_ts
+    d_dashboard_src_pages_VerificationQueuePage_tsx --> d_dashboard_src_types_index_ts
+    d_dashboard_src_pages_VerificationQueuePage_tsx --> d_dashboard_src_components_StatusBadge_tsx
+    d_dashboard_src_pages_VerificationQueuePage_tsx --> d_dashboard_src_components_ConfirmModal_tsx
+  end
+      </pre>
+    </div>
+  </section>
+
+  <!-- Tracked File Tree -->
+  <section>
+    <h2>Tracked Files Inventory (239 Files Accounted)</h2>
+    <p style="color: var(--text-muted); font-size: 0.875rem; margin-bottom: 1rem;">
+      Every tracked file in <code>git ls-files</code> is displayed. Mobile platform scaffolding boilerplate folders are collapsed to single nodes showing file count.
+    </p>
+    <div class="file-tree">
+      <div class="tree-folder">
+        <div class="tree-folder-title">Root Files (4)</div>
+        <ul class="tree-list">
+          <li>.gitignore</li><li>README.md</li><li>docker-compose.yml</li><li>package.json</li>
+        </ul>
+      </div>
+
+      
+        <div class="tree-folder">
+          <div class="tree-folder-title">.githooks/ (1 individual files)</div>
+          <ul class="tree-list">
+            <li>.githooks/pre-push</li>
+            
+          </ul>
+        </div>
+      
+        <div class="tree-folder">
+          <div class="tree-folder-title">backend/ (40 individual files)</div>
+          <ul class="tree-list">
+            <li>backend/.dockerignore</li><li>backend/.env.example</li><li>backend/Dockerfile</li><li>backend/package-lock.json</li><li>backend/package.json</li><li>backend/prisma/migrations/20260929181140_init/migration.sql</li><li>backend/prisma/migrations/20260930100000_add_verification_otp/migration.sql</li><li>backend/prisma/migrations/20260930110000_add_refresh_tokens/migration.sql</li><li>backend/prisma/migrations/20260930120000_make_group_key_nullable/migration.sql</li><li>backend/prisma/migrations/20261003000000_gateway_additive/migration.sql</li><li>backend/prisma/migrations/migration_lock.toml</li><li>backend/prisma/schema.prisma</li><li>backend/src/app.ts</li><li>backend/src/config/env.ts</li><li>backend/src/config/prisma.ts</li><li>backend/src/controllers/admin.controller.ts</li><li>backend/src/controllers/audit.controller.ts</li><li>backend/src/controllers/auth.controller.ts</li><li>backend/src/controllers/group.controller.ts</li><li>backend/src/controllers/registration.controller.ts</li><li>backend/src/errors/app-error.ts</li><li>backend/src/middleware/async-handler.ts</li><li>backend/src/middleware/auth.ts</li><li>backend/src/middleware/error-handler.ts</li><li>backend/src/middleware/role.ts</li><li>backend/src/routes/admin.routes.ts</li><li>backend/src/routes/audit.routes.ts</li><li>backend/src/routes/auth.routes.ts</li><li>backend/src/routes/group.routes.ts</li><li>backend/src/routes/health.routes.ts</li><li>backend/src/server.ts</li><li>backend/src/types/express.d.ts</li><li>backend/src/utils/cookie.ts</li><li>backend/src/utils/otp.ts</li><li>backend/tests/health.test.ts</li><li>backend/tests/stage2.integration.test.ts</li><li>backend/tests/stage3.integration.test.ts</li><li>backend/tests/stage4.integration.test.ts</li><li>backend/tsconfig.json</li><li>backend/vitest.config.ts</li>
+            
+          </ul>
+        </div>
+      
+        <div class="tree-folder">
+          <div class="tree-folder-title">dashboard/ (30 individual files)</div>
+          <ul class="tree-list">
+            <li>dashboard/.env.example</li><li>dashboard/index.html</li><li>dashboard/package-lock.json</li><li>dashboard/package.json</li><li>dashboard/postcss.config.js</li><li>dashboard/src/App.tsx</li><li>dashboard/src/api/admin.api.ts</li><li>dashboard/src/api/audit.api.ts</li><li>dashboard/src/api/auth.api.ts</li><li>dashboard/src/api/client.ts</li><li>dashboard/src/api/groups.api.ts</li><li>dashboard/src/components/ConfirmModal.tsx</li><li>dashboard/src/components/Layout.tsx</li><li>dashboard/src/components/Modal.tsx</li><li>dashboard/src/components/Pagination.tsx</li><li>dashboard/src/components/ProtectedRoute.tsx</li><li>dashboard/src/components/StatusBadge.tsx</li><li>dashboard/src/context/AuthContext.tsx</li><li>dashboard/src/index.css</li><li>dashboard/src/main.tsx</li><li>dashboard/src/pages/AuditLogPage.tsx</li><li>dashboard/src/pages/GroupsPage.tsx</li><li>dashboard/src/pages/LoginPage.tsx</li><li>dashboard/src/pages/VerificationQueuePage.tsx</li><li>dashboard/src/types/index.ts</li><li>dashboard/src/vite-env.d.ts</li><li>dashboard/tailwind.config.js</li><li>dashboard/tsconfig.json</li><li>dashboard/tsconfig.node.json</li><li>dashboard/vite.config.ts</li>
+            
+          </ul>
+        </div>
+      
+        <div class="tree-folder">
+          <div class="tree-folder-title">db/ (5 individual files)</div>
+          <ul class="tree-list">
+            <li>db/README.md</li><li>db/erd.mmd</li><li>db/proposals/20261003000000_gateway_additive/migration.sql</li><li>db/proposals/gateway-additive.prisma.patch</li><li>db/schema.md</li>
+            
+          </ul>
+        </div>
+      
+        <div class="tree-folder">
+          <div class="tree-folder-title">docs/ (5 individual files)</div>
+          <ul class="tree-list">
+            <li>docs/api-contract.md</li><li>docs/ws-gateway-contract-mismatch.md</li><li>docs/ws-gateway/INTEGRATION.md</li><li>docs/ws-gateway/cp3-manual.md</li><li>docs/ws-gateway/ws-contract.md</li>
+            
+          </ul>
+        </div>
+      
+        <div class="tree-folder">
+          <div class="tree-folder-title">mobile/ (8 individual files)</div>
+          <ul class="tree-list">
+            <li>mobile/.gitignore</li><li>mobile/.metadata</li><li>mobile/README.md</li><li>mobile/analysis_options.yaml</li><li>mobile/lib/main.dart</li><li>mobile/pubspec.lock</li><li>mobile/pubspec.yaml</li><li>mobile/test/widget_test.dart</li>
+            <li><span class="collapsed-badge">📁 mobile/android/ [20 platform scaffold files collapsed]</span></li><li><span class="collapsed-badge">📁 mobile/ios/ [40 platform scaffold files collapsed]</span></li><li><span class="collapsed-badge">📁 mobile/linux/ [10 platform scaffold files collapsed]</span></li><li><span class="collapsed-badge">📁 mobile/macos/ [28 platform scaffold files collapsed]</span></li><li><span class="collapsed-badge">📁 mobile/web/ [7 platform scaffold files collapsed]</span></li><li><span class="collapsed-badge">📁 mobile/windows/ [18 platform scaffold files collapsed]</span></li>
+          </ul>
+        </div>
+      
+        <div class="tree-folder">
+          <div class="tree-folder-title">repo-map/ (1 individual files)</div>
+          <ul class="tree-list">
+            <li>repo-map/index.html</li>
+            
+          </ul>
+        </div>
+      
+        <div class="tree-folder">
+          <div class="tree-folder-title">scripts/ (1 individual files)</div>
+          <ul class="tree-list">
+            <li>scripts/update-repo-map.mjs</li>
+            
+          </ul>
+        </div>
+      
+        <div class="tree-folder">
+          <div class="tree-folder-title">ws-gateway/ (21 individual files)</div>
+          <ul class="tree-list">
+            <li>ws-gateway/.env.example</li><li>ws-gateway/.gitignore</li><li>ws-gateway/package-lock.json</li><li>ws-gateway/package.json</li><li>ws-gateway/scripts/loadtest.ts</li><li>ws-gateway/src/auth/jwt.ts</li><li>ws-gateway/src/config/env.ts</li><li>ws-gateway/src/config/logger.ts</li><li>ws-gateway/src/db/pool.ts</li><li>ws-gateway/src/handlers/messages.ts</li><li>ws-gateway/src/server/app.ts</li><li>ws-gateway/src/server/index.ts</li><li>ws-gateway/src/server/pubsub.ts</li><li>ws-gateway/src/server/registry.ts</li><li>ws-gateway/src/types/index.ts</li><li>ws-gateway/tests/gateway.test.ts</li><li>ws-gateway/tests/relay.test.ts</li><li>ws-gateway/tests/setup-db.ts</li><li>ws-gateway/tests/stage4.test.ts</li><li>ws-gateway/tsconfig.json</li><li>ws-gateway/vitest.config.ts</li>
+            
+          </ul>
+        </div>
+      
+    </div>
+  </section>
+</body>
+</html>

@@ -538,6 +538,12 @@ The goal is to build a **trusted communication environment where access, confide
 
 ---
 
+## Repo map
+
+Run `git config core.hooksPath .githooks` once per clone to enable the pre-push hook that ensures `repo-map/index.html` stays in sync with repository changes.
+
+---
+
 # 👨‍💻 Team
 
 ### Team CodeCrafters
