@@ -6,7 +6,7 @@ import { WebSocket } from "ws";
 import { loadEnv } from "../src/config/env.js";
 import { createDatabasePool } from "../src/db/pool.js";
 import { createGatewayServer, type GatewayServer } from "../src/server/app.js";
-import { assertSafeTestDatabaseUrl, replayMigrations } from "./setup-db.js";
+import { assertSafeTestDatabaseUrl, replayMigrations, getTestPools } from "./setup-db.js";
 
 const TEST_DB_URL =
   process.env.DATABASE_URL_TEST || "postgresql://postgres@127.0.0.1:5433/raksha_setu_test";
@@ -115,10 +115,16 @@ describe("Stage 3 - Real-Time Relay, Transactions, Replay Defense & Backlog", ()
     return ws;
   }
 
+  let gatewayPool: pg.Pool;
+  let fixturePool: pg.Pool;
+
   beforeAll(async () => {
     assertSafeTestDatabaseUrl(TEST_DB_URL);
     await replayMigrations(TEST_DB_URL);
-    pool = createDatabasePool(TEST_DB_URL);
+    const pools = getTestPools();
+    gatewayPool = pools.gatewayPool;
+    fixturePool = pools.fixturePool;
+    pool = fixturePool;
 
     const testConfig = loadEnv({
       PORT: "0",
@@ -127,13 +133,14 @@ describe("Stage 3 - Real-Time Relay, Transactions, Replay Defense & Backlog", ()
       MAX_PAYLOAD_BYTES: "65536" // 64KB max payload ceiling
     });
 
-    server = createGatewayServer(testConfig, pool);
+    server = createGatewayServer(testConfig, gatewayPool);
     serverPort = await server.start(0);
   });
 
   afterAll(async () => {
     if (server) await server.stop();
-    if (pool) await pool.end();
+    if (gatewayPool) await gatewayPool.end();
+    if (fixturePool) await fixturePool.end();
   });
 
   beforeEach(async () => {

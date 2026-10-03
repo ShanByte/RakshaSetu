@@ -6,7 +6,7 @@ import { loadEnv } from "../src/config/env.js";
 import { logger } from "../src/config/logger.js";
 import { createDatabasePool, verifySchemaConformance } from "../src/db/pool.js";
 import { createGatewayServer, type GatewayServer } from "../src/server/app.js";
-import { assertSafeTestDatabaseUrl, replayMigrations } from "./setup-db.js";
+import { assertSafeTestDatabaseUrl, replayMigrations, getTestPools } from "./setup-db.js";
 
 const TEST_DB_URL =
   process.env.DATABASE_URL_TEST || "postgresql://postgres@127.0.0.1:5433/raksha_setu_test";
@@ -71,11 +71,17 @@ describe("Stage 2 - WebSocket Gateway Skeleton & Hardening", () => {
     });
   }
 
+  let gatewayPool: pg.Pool;
+  let fixturePool: pg.Pool;
+
   beforeAll(async () => {
     assertSafeTestDatabaseUrl(TEST_DB_URL);
     await replayMigrations(TEST_DB_URL);
-    pool = createDatabasePool(TEST_DB_URL);
-    await verifySchemaConformance(pool);
+    const pools = getTestPools();
+    gatewayPool = pools.gatewayPool;
+    fixturePool = pools.fixturePool;
+    pool = fixturePool;
+    await verifySchemaConformance(gatewayPool);
 
     const testConfig = loadEnv({
       PORT: "0",
@@ -85,13 +91,14 @@ describe("Stage 2 - WebSocket Gateway Skeleton & Hardening", () => {
       MAX_PAYLOAD_BYTES: "65536"
     });
 
-    server = createGatewayServer(testConfig, pool);
+    server = createGatewayServer(testConfig, gatewayPool);
     serverPort = await server.start(0);
   });
 
   afterAll(async () => {
     if (server) await server.stop();
-    if (pool) await pool.end();
+    if (gatewayPool) await gatewayPool.end();
+    if (fixturePool) await fixturePool.end();
   });
 
   beforeEach(async () => {
@@ -335,14 +342,23 @@ describe("Stage 2 - WebSocket Gateway Skeleton & Hardening", () => {
       await expect(verifySchemaConformance(pool)).resolves.not.toThrow();
 
       // Drop column in another table (e.g. sender_counters.last_counter)
-      await pool.query(`ALTER TABLE "sender_counters" DROP COLUMN "last_counter";`);
-      await expect(verifySchemaConformance(pool)).rejects.toThrow(
-        /Missing required column: public.sender_counters.last_counter/
-      );
+      const adminUrl = process.env.DATABASE_URL_OWNER || process.env.DATABASE_URL_MIGRATION;
+      const adminClient = adminUrl ? new pg.Client({ connectionString: adminUrl }) : null;
+      if (adminClient) await adminClient.connect();
+      const execClient = adminClient || pool;
 
-      // Restore
-      await pool.query(`ALTER TABLE "sender_counters" ADD COLUMN "last_counter" BIGINT NOT NULL;`);
-      await expect(verifySchemaConformance(pool)).resolves.not.toThrow();
+      try {
+        await execClient.query(`ALTER TABLE "sender_counters" DROP COLUMN "last_counter";`);
+        await expect(verifySchemaConformance(pool)).rejects.toThrow(
+          /Missing required column: public.sender_counters.last_counter/
+        );
+
+        // Restore
+        await execClient.query(`ALTER TABLE "sender_counters" ADD COLUMN "last_counter" BIGINT NOT NULL;`);
+        await expect(verifySchemaConformance(pool)).resolves.not.toThrow();
+      } finally {
+        if (adminClient) await adminClient.end();
+      }
     });
   });
 

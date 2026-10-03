@@ -7,7 +7,7 @@ import { loadEnv } from "../src/config/env.js";
 import { createDatabasePool } from "../src/db/pool.js";
 import { createGatewayServer, type GatewayServer } from "../src/server/app.js";
 import { ConnectionRegistry, connectionRegistry } from "../src/server/registry.js";
-import { assertSafeTestDatabaseUrl, replayMigrations } from "./setup-db.js";
+import { assertSafeTestDatabaseUrl, replayMigrations, getTestPools } from "./setup-db.js";
 
 const TEST_DB_URL =
   process.env.DATABASE_URL_TEST || "postgresql://postgres@127.0.0.1:5433/raksha_setu_test";
@@ -69,18 +69,22 @@ function waitForClose(ws: WebSocket, timeoutMs = 4000): Promise<{ code: number; 
 }
 
 describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () => {
+  let gatewayPool: pg.Pool;
+  let fixturePool: pg.Pool;
   let pool: pg.Pool;
 
   beforeAll(async () => {
     assertSafeTestDatabaseUrl(TEST_DB_URL);
     await replayMigrations(TEST_DB_URL);
-    pool = createDatabasePool(TEST_DB_URL, 10);
+    const pools = getTestPools();
+    gatewayPool = pools.gatewayPool;
+    fixturePool = pools.fixturePool;
+    pool = fixturePool;
   });
 
   afterAll(async () => {
-    if (pool) {
-      await pool.end();
-    }
+    if (gatewayPool) await gatewayPool.end();
+    if (fixturePool) await fixturePool.end();
   });
 
   it("1. Heartbeat termination: server pings and terminates socket that misses pong", async () => {
@@ -90,7 +94,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       JWT_SECRET: TEST_JWT_SECRET,
       PING_INTERVAL_MS: "200"
     });
-    const srv = createGatewayServer(envConfig, pool);
+    const srv = createGatewayServer(envConfig, gatewayPool);
     const port = await srv.start(0);
 
     const ws = new WebSocket(`ws://127.0.0.1:${port}`);
@@ -114,7 +118,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       RATE_LIMIT_BURST: "3",
       RATE_LIMIT_PER_SEC: "1"
     });
-    const srv = createGatewayServer(envConfig, pool);
+    const srv = createGatewayServer(envConfig, gatewayPool);
     const port = await srv.start(0);
 
     const userId = "cuid_rate_test_user";
@@ -165,7 +169,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       PRE_AUTH_MAX_SOCKETS_PER_IP: "2",
       TRUST_PROXY: "false"
     });
-    const srv = createGatewayServer(envConfig, pool);
+    const srv = createGatewayServer(envConfig, gatewayPool);
     const port = await srv.start(0);
 
     const ws1 = new WebSocket(`ws://127.0.0.1:${port}`);
@@ -192,7 +196,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       PRE_AUTH_MAX_SOCKETS_PER_IP: "1",
       TRUST_PROXY: "true"
     });
-    const srv = createGatewayServer(envConfig, pool);
+    const srv = createGatewayServer(envConfig, gatewayPool);
     const port = await srv.start(0);
 
     // IP 10.0.0.1
@@ -219,7 +223,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       JWT_SECRET: TEST_JWT_SECRET,
       PRE_AUTH_MAX_SOCKETS_PER_IP: "2"
     });
-    const srv = createGatewayServer(envConfig, pool);
+    const srv = createGatewayServer(envConfig, gatewayPool);
     const port = await srv.start(0);
 
     const userId = "cuid_regress_ip_user";
@@ -272,7 +276,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       SWEEP_INTERVAL_MS: "200",
       REDELIVERY_MS: "100"
     });
-    const srv = createGatewayServer(envConfig, pool);
+    const srv = createGatewayServer(envConfig, gatewayPool);
     const port = await srv.start(0);
 
     const senderId = "cuid_bp_sender";
@@ -348,7 +352,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       DATABASE_URL_TEST: TEST_DB_URL,
       JWT_SECRET: TEST_JWT_SECRET
     });
-    const srv = createGatewayServer(envConfig, pool);
+    const srv = createGatewayServer(envConfig, gatewayPool);
     const port = await srv.start(0);
 
     const userId = "cuid_token_exp_user";
@@ -384,7 +388,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       JWT_SECRET: TEST_JWT_SECRET,
       STATUS_CHECK_INTERVAL_MS: "200"
     });
-    const srv = createGatewayServer(envConfig, pool);
+    const srv = createGatewayServer(envConfig, gatewayPool);
     const port = await srv.start(0);
 
     const userId = "cuid_status_revoke_user";
@@ -416,7 +420,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       DATABASE_URL_TEST: TEST_DB_URL,
       JWT_SECRET: TEST_JWT_SECRET
     });
-    const srv = createGatewayServer(envConfig, pool);
+    const srv = createGatewayServer(envConfig, gatewayPool);
     const port = await srv.start(0);
 
     const senderId = "cuid_rm_sender";
@@ -520,7 +524,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       JWT_SECRET: TEST_JWT_SECRET,
       PRE_AUTH_MAX_SOCKETS_PER_IP: "5" // Low value to assert per-IP pre-auth counter decrements properly
     });
-    const srv = createGatewayServer(envConfig, pool);
+    const srv = createGatewayServer(envConfig, gatewayPool);
     const port = await srv.start(0);
 
     const testUserId = "cuid_leak_test_user";
@@ -579,7 +583,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       DATABASE_URL_TEST: TEST_DB_URL,
       JWT_SECRET: TEST_JWT_SECRET
     });
-    const srv = createGatewayServer(envConfig, pool);
+    const srv = createGatewayServer(envConfig, gatewayPool);
     const port = await srv.start(0);
 
     const userId = "cuid_shutdown_user";
@@ -615,8 +619,8 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       SWEEP_INTERVAL_MS: "30000"
     });
 
-    const srvA = createGatewayServer(envConfigA, pool, new ConnectionRegistry());
-    const srvB = createGatewayServer(envConfigB, pool, new ConnectionRegistry());
+    const srvA = createGatewayServer(envConfigA, gatewayPool, new ConnectionRegistry());
+    const srvB = createGatewayServer(envConfigB, gatewayPool, new ConnectionRegistry());
 
     const portA = await srvA.start(0);
     const portB = await srvB.start(0);
@@ -689,8 +693,8 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       INSTANCE_ID: "gw_kick_B"
     });
 
-    const srvA = createGatewayServer(envConfigA, pool, new ConnectionRegistry());
-    const srvB = createGatewayServer(envConfigB, pool, new ConnectionRegistry());
+    const srvA = createGatewayServer(envConfigA, gatewayPool, new ConnectionRegistry());
+    const srvB = createGatewayServer(envConfigB, gatewayPool, new ConnectionRegistry());
 
     const portA = await srvA.start(0);
     const portB = await srvB.start(0);
@@ -733,7 +737,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       SWEEP_INTERVAL_MS: "30000",
       REDELIVERY_MS: "10000"
     });
-    const srv = createGatewayServer(envConfig, pool, new ConnectionRegistry());
+    const srv = createGatewayServer(envConfig, gatewayPool, new ConnectionRegistry());
     const port = await srv.start(0);
 
     const senderId = "cuid_kill_sender";
@@ -838,7 +842,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       SWEEP_INTERVAL_MS: "150",
       REDELIVERY_MS: "10000" // 10s redelivery window
     });
-    const srv = createGatewayServer(envConfig, pool, new ConnectionRegistry());
+    const srv = createGatewayServer(envConfig, gatewayPool, new ConnectionRegistry());
     const port = await srv.start(0);
 
     const senderId = "cuid_nodupe_sender";
@@ -899,7 +903,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       RATE_LIMIT_BURST: "200",
       RATE_LIMIT_PER_SEC: "100"
     });
-    const srv = createGatewayServer(envConfig, pool, new ConnectionRegistry());
+    const srv = createGatewayServer(envConfig, gatewayPool, new ConnectionRegistry());
     const port = await srv.start(0);
 
     const senderId = "cuid_sweep_batch_sender";
