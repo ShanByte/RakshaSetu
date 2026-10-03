@@ -11,7 +11,7 @@ import {
   markMessageDelivered,
   validateTargetAndMembership
 } from "../handlers/messages.js";
-import { connectionRegistry } from "./registry.js";
+import { ConnectionRegistry, connectionRegistry } from "./registry.js";
 import { PubSubCoordinator } from "./pubsub.js";
 import {
   authPayloadSchema,
@@ -75,9 +75,9 @@ function getClientIp(req: http.IncomingMessage, trustProxy: boolean): string {
   return req.socket.remoteAddress || "127.0.0.1";
 }
 
-export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewayServer {
+export function createGatewayServer(config: EnvConfig, pool: pg.Pool, registry: ConnectionRegistry = connectionRegistry): GatewayServer {
   const dbUrl = config.DATABASE_URL_TEST || config.DATABASE_URL;
-  const pubsub = new PubSubCoordinator(dbUrl, config, pool, connectionRegistry);
+  const pubsub = new PubSubCoordinator(dbUrl, config, pool, registry);
   const preAuthSocketsByIp = new Map<string, Set<WebSocket>>();
   const activeConnectionTimers = new Set<NodeJS.Timeout>();
 
@@ -145,6 +145,7 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
     let currentUser: AuthenticatedUser | null = null;
     let isTerminated = false;
     let messageQueue = Promise.resolve();
+    (ws as any).drainQueue = () => messageQueue;
     let isAlive = true;
 
     // Rate limiting state (token bucket)
@@ -322,7 +323,7 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
         (ws as any).connId = connId;
 
         // Register socket as online BEFORE draining backlog; supersede any older sockets
-        const superseded = connectionRegistry.register(user.userId, ws, connId);
+        const superseded = registry.register(user.userId, ws, connId);
         for (const oldWs of superseded) {
           (oldWs as any).terminateSession?.();
           sendErrorAndClose(oldWs, "Session superseded by new login", "SESSION_SUPERSEDED", 4001);
@@ -334,7 +335,7 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
         // Notify other instances of session kick and presence
         void pubsub.broadcastKick(user.userId, connId);
         void pubsub.broadcastPresenceUpdate(user.userId, true);
-        void connectionRegistry.broadcastPresence(pool, user.userId, true);
+        void registry.broadcastPresence(pool, user.userId, true);
 
         // Schedule token expiration closure at JWT exp
         if (user.exp) {
@@ -343,12 +344,13 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
             sendErrorAndClose(ws, "Authentication token expired", "AUTH_INVALID", 1008, frame.id);
             return;
           }
+          const safeDelay = Math.min(msUntilExp, 2147483647);
           const expTimer = setTimeout(() => {
             if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CLOSING) {
               sendError(ws, "Authentication token expired", "TOKEN_EXPIRED");
               ws.close(4003, "TOKEN_EXPIRED");
             }
-          }, msUntilExp);
+          }, safeDelay);
           addTimer(expTimer);
         }
 
@@ -511,10 +513,10 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
       clearAllTimers();
       removePreAuthSocket();
       if (currentUser) {
-        const wentOffline = connectionRegistry.unregister(currentUser.userId, ws);
+        const wentOffline = registry.unregister(currentUser.userId, ws);
         if (wentOffline) {
           void pubsub.broadcastPresenceUpdate(currentUser.userId, false);
-          void connectionRegistry.broadcastPresence(pool, currentUser.userId, false);
+          void registry.broadcastPresence(pool, currentUser.userId, false);
         }
       }
     });
@@ -542,8 +544,16 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
       });
     },
     stop: async () => {
-      // 1. Close active client sockets with close code 1001 (Going Away)
+      // 1. Stop accepting new connections
+      const closeHttp = new Promise<void>((resolve) => httpServer.close(() => resolve()));
+      const closeWss = new Promise<void>((resolve) => wss.close(() => resolve()));
+
+      // 2. Close active client sockets with close code 1001 (Going Away) and collect in-flight queues
+      const queuePromises: Promise<void>[] = [];
       for (const client of wss.clients) {
+        if (typeof (client as any).drainQueue === "function") {
+          queuePromises.push((client as any).drainQueue());
+        }
         try {
           if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
             client.close(1001, "Server shutting down");
@@ -551,18 +561,19 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool): GatewaySe
         } catch {}
       }
 
-      // 2. Stop accepting new connections
-      await new Promise<void>((resolve) => {
-        wss.close(() => resolve());
-      });
-      await new Promise<void>((resolve, reject) => {
-        httpServer.close((httpErr) => {
-          if (httpErr) reject(httpErr);
-          else resolve();
-        });
-      });
+      // 3. Drain in-flight message queues (timeout <= 10s)
+      if (queuePromises.length > 0) {
+        const drainTimeout = new Promise<void>((resolve) => setTimeout(resolve, 10000));
+        await Promise.race([
+          Promise.all(queuePromises).catch(() => {}),
+          drainTimeout
+        ]);
+      }
 
-      // 3. Stop pubsub coordinator and background intervals
+      // Wait for servers to close completely
+      await Promise.all([closeHttp, closeWss]);
+
+      // 4. Stop pubsub coordinator and background intervals
       await pubsub.stop();
     },
     gatewayDiagnostics: getDiagnostics

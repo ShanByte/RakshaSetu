@@ -6,7 +6,7 @@ import { WebSocket } from "ws";
 import { loadEnv } from "../src/config/env.js";
 import { createDatabasePool } from "../src/db/pool.js";
 import { createGatewayServer, type GatewayServer } from "../src/server/app.js";
-import { connectionRegistry } from "../src/server/registry.js";
+import { ConnectionRegistry, connectionRegistry } from "../src/server/registry.js";
 import { assertSafeTestDatabaseUrl, replayMigrations } from "./setup-db.js";
 
 const TEST_DB_URL =
@@ -489,6 +489,25 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
     // Removed member must NOT receive message
     expect(memberReceived).toBe(false);
 
+    // Also assert deliverMessageById's group_members JOIN directly:
+    // If a delivery row exists for memberId in message_deliveries, deliverMessageById must drop it
+    const postDelivMsgId = crypto.randomUUID();
+    await pool.query(
+      `INSERT INTO messages (id, client_msg_id, sender_id, group_id, msg_type, sender_counter, ciphertext, ratchet_header)
+       VALUES ($1, $2, $3, $4, 0, 999, decode('', 'hex'), decode('', 'hex'));`,
+      [postDelivMsgId, crypto.randomUUID(), senderId, groupId]
+    );
+    await pool.query(
+      `INSERT INTO message_deliveries (message_id, recipient_id) VALUES ($1, $2);`,
+      [postDelivMsgId, memberId]
+    );
+
+    // Trigger deliverMessageById via Postgres NOTIFY gw_msg
+    await pool.query(`SELECT pg_notify('gw_msg', $1);`, [postDelivMsgId]);
+    await new Promise((r) => setTimeout(r, 200));
+
+    expect(memberReceived).toBe(false);
+
     wsSender.close();
     wsMember.close();
     await srv.stop();
@@ -586,16 +605,18 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
     const envConfigA = loadEnv({
       DATABASE_URL_TEST: TEST_DB_URL,
       JWT_SECRET: TEST_JWT_SECRET,
-      INSTANCE_ID: "gw_instance_A"
+      INSTANCE_ID: "gw_instance_A",
+      SWEEP_INTERVAL_MS: "30000"
     });
     const envConfigB = loadEnv({
       DATABASE_URL_TEST: TEST_DB_URL,
       JWT_SECRET: TEST_JWT_SECRET,
-      INSTANCE_ID: "gw_instance_B"
+      INSTANCE_ID: "gw_instance_B",
+      SWEEP_INTERVAL_MS: "30000"
     });
 
-    const srvA = createGatewayServer(envConfigA, pool);
-    const srvB = createGatewayServer(envConfigB, pool);
+    const srvA = createGatewayServer(envConfigA, pool, new ConnectionRegistry());
+    const srvB = createGatewayServer(envConfigB, pool, new ConnectionRegistry());
 
     const portA = await srvA.start(0);
     const portB = await srvB.start(0);
@@ -646,7 +667,7 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
     expect(ack.payload.status).toBe("stored");
 
     // User B gets message on Instance B via Postgres LISTEN/NOTIFY
-    const received = await waitForMessage(wsB, (m) => m.event === "message:receive", 3000);
+    const received = await waitForMessage(wsB, (m) => m.event === "message:receive", 1000);
     expect(received.payload.id).toBe(msgId);
     expect(received.payload.senderId).toBe(userA);
 
@@ -668,8 +689,8 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
       INSTANCE_ID: "gw_kick_B"
     });
 
-    const srvA = createGatewayServer(envConfigA, pool);
-    const srvB = createGatewayServer(envConfigB, pool);
+    const srvA = createGatewayServer(envConfigA, pool, new ConnectionRegistry());
+    const srvB = createGatewayServer(envConfigB, pool, new ConnectionRegistry());
 
     const portA = await srvA.start(0);
     const portB = await srvB.start(0);
@@ -705,13 +726,14 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
     await srvB.stop();
   });
 
-  it("12. Kill LISTEN connection and prove sweep still delivers", async () => {
+  it("12. Kill LISTEN connection and prove sweep still delivers, then reconnects LISTEN for live push", async () => {
     const envConfig = loadEnv({
       DATABASE_URL_TEST: TEST_DB_URL,
       JWT_SECRET: TEST_JWT_SECRET,
-      SWEEP_INTERVAL_MS: "300"
+      SWEEP_INTERVAL_MS: "30000",
+      REDELIVERY_MS: "10000"
     });
-    const srv = createGatewayServer(envConfig, pool);
+    const srv = createGatewayServer(envConfig, pool, new ConnectionRegistry());
     const port = await srv.start(0);
 
     const senderId = "cuid_kill_sender";
@@ -751,22 +773,72 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
     );
 
     // Even though LISTEN was killed, sweep must deliver the message
-    const msg = await waitForMessage(wsRec, (m) => m.event === "message:receive", 4000);
+    const sweepMsgPromise = waitForMessage(wsRec, (m) => m.event === "message:receive", 4000);
+    await srv.pubsub.runSweep();
+    const msg = await sweepMsgPromise;
     expect(msg.payload.id).toBe(msgId);
 
+    // Gateway reconnects LISTEN within 3s
+    let reconnected = false;
+    for (let i = 0; i < 30; i++) {
+      const res = await pool.query(
+        `SELECT pid FROM pg_stat_activity WHERE query LIKE '%LISTEN gw_msg%' AND pid != pg_backend_pid();`
+      );
+      if (res.rows.length > 0) {
+        reconnected = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(reconnected).toBe(true);
+
+    // Small delay for listener subscription to be ready
+    await new Promise((r) => setTimeout(r, 100));
+
+    // Connect sender and send live message: with pg_notify and LISTEN handler, delivers immediately via NOTIFY
+    const wsSender = new WebSocket(`ws://127.0.0.1:${port}`);
+    await new Promise((resolve) => wsSender.once("open", resolve));
+    wsSender.send(JSON.stringify({ v: 1, event: "auth", id: "as", payload: { token: createTestToken(senderId) } }));
+    await waitForMessage(wsSender, (m) => m.event === "auth:ok");
+
+    const liveMsgId = crypto.randomUUID();
+    const ackPromise = waitForMessage(wsSender, (m) => m.event === "message:ack");
+    const liveMsgPromise = waitForMessage(wsRec, (m) => m.event === "message:receive" && m.payload.id === liveMsgId, 1000);
+
+    wsSender.send(
+      JSON.stringify({
+        v: 1,
+        event: "message:send",
+        id: "send-live",
+        payload: {
+          id: liveMsgId,
+          recipientId,
+          msgType: 0,
+          counter: 2,
+          ciphertext: Buffer.from("live payload").toString("base64"),
+          ratchetHeader: Buffer.from("live header").toString("base64")
+        }
+      })
+    );
+
+    await ackPromise;
+    // Receive live message: with pg_notify and LISTEN handler active, arrives immediately (< 1000ms, faster than sweep)
+    const liveMsg = await liveMsgPromise;
+    expect(liveMsg.payload.id).toBe(liveMsgId);
+
+    wsSender.close();
     wsRec.close();
     await srv.stop();
   });
 
   it("13. Sweep does not duplicate within REDELIVERY_MS", async () => {
-    connectionRegistry.clearAll();
     const envConfig = loadEnv({
       DATABASE_URL_TEST: TEST_DB_URL,
       JWT_SECRET: TEST_JWT_SECRET,
       SWEEP_INTERVAL_MS: "150",
       REDELIVERY_MS: "10000" // 10s redelivery window
     });
-    const srv = createGatewayServer(envConfig, pool);
+    const srv = createGatewayServer(envConfig, pool, new ConnectionRegistry());
     const port = await srv.start(0);
 
     const senderId = "cuid_nodupe_sender";
@@ -815,6 +887,105 @@ describe("Stage 4A - Scale, Reliability, Backpressure, and Multi-Instance", () =
     expect(receiveCount).toBe(1);
 
     wsRec.close();
+    await srv.stop();
+  });
+
+  it("14. Batched sweep: user with > 50 undelivered rows does not starve another user in the same sweep", async () => {
+    const envConfig = loadEnv({
+      DATABASE_URL_TEST: TEST_DB_URL,
+      JWT_SECRET: TEST_JWT_SECRET,
+      SWEEP_INTERVAL_MS: "200",
+      REDELIVERY_MS: "10000",
+      RATE_LIMIT_BURST: "200",
+      RATE_LIMIT_PER_SEC: "100"
+    });
+    const srv = createGatewayServer(envConfig, pool, new ConnectionRegistry());
+    const port = await srv.start(0);
+
+    const senderId = "cuid_sweep_batch_sender";
+    const userA = "cuid_sweep_batch_user_a";
+    const userB = "cuid_sweep_batch_user_b";
+
+    await pool.query(
+      `INSERT INTO users (id, service_ppo_id, name, phone, status, role)
+       VALUES ($1, 'SB-00', 'Batch Sender', '+919999900100', 'APPROVED', 'USER'),
+              ($2, 'SB-01', 'Batch User A', '+919999900101', 'APPROVED', 'USER'),
+              ($3, 'SB-02', 'Batch User B', '+919999900102', 'APPROVED', 'USER')
+       ON CONFLICT (id) DO UPDATE SET status = 'APPROVED';`,
+      [senderId, userA, userB]
+    );
+
+    // Connect userA and userB sockets first so they are online
+    const wsA = new WebSocket(`ws://127.0.0.1:${port}`);
+    const wsB = new WebSocket(`ws://127.0.0.1:${port}`);
+    await Promise.all([
+      new Promise((resolve) => wsA.once("open", resolve)),
+      new Promise((resolve) => wsB.once("open", resolve))
+    ]);
+
+    const receivedA: any[] = [];
+    const receivedB: any[] = [];
+    wsA.on("message", (data) => {
+      try {
+        const parsed = JSON.parse(data.toString());
+        if (parsed.event === "message:receive") receivedA.push(parsed.payload);
+      } catch {}
+    });
+    wsB.on("message", (data) => {
+      try {
+        const parsed = JSON.parse(data.toString());
+        if (parsed.event === "message:receive") receivedB.push(parsed.payload);
+      } catch {}
+    });
+
+    wsA.send(JSON.stringify({ v: 1, event: "auth", id: "auth-a", payload: { token: createTestToken(userA) } }));
+    wsB.send(JSON.stringify({ v: 1, event: "auth", id: "auth-b", payload: { token: createTestToken(userB) } }));
+    await Promise.all([
+      waitForMessage(wsA, (m) => m.event === "auth:ok"),
+      waitForMessage(wsB, (m) => m.event === "auth:ok")
+    ]);
+
+    // Pre-insert 60 messages for userA (more than the per-recipient cap of 50) directly into DB
+    for (let i = 1; i <= 60; i++) {
+      const mId = crypto.randomUUID();
+      const cId = crypto.randomUUID();
+      await pool.query(
+        `INSERT INTO messages (id, client_msg_id, sender_id, recipient_id, msg_type, sender_counter, ciphertext, ratchet_header)
+         VALUES ($1, $2, $3, $4, 0, $5, decode('abcd', 'hex'), decode('1234', 'hex'));`,
+        [mId, cId, senderId, userA, i]
+      );
+      await pool.query(
+        `INSERT INTO message_deliveries (message_id, recipient_id) VALUES ($1, $2);`,
+        [mId, userA]
+      );
+    }
+
+    // Pre-insert 1 message for userB directly into DB
+    const msgIdB = crypto.randomUUID();
+    const clientMsgIdB = crypto.randomUUID();
+    await pool.query(
+      `INSERT INTO messages (id, client_msg_id, sender_id, recipient_id, msg_type, sender_counter, ciphertext, ratchet_header)
+       VALUES ($1, $2, $3, $4, 0, 1, decode('abcd', 'hex'), decode('1234', 'hex'));`,
+      [msgIdB, clientMsgIdB, senderId, userB]
+    );
+    await pool.query(
+      `INSERT INTO message_deliveries (message_id, recipient_id) VALUES ($1, $2);`,
+      [msgIdB, userB]
+    );
+
+    // Wait for user B to receive their message from the sweep
+    await waitForMessage(wsB, (m) => m.event === "message:receive", 2000);
+    expect(receivedB.length).toBe(1);
+    expect(receivedB[0].id).toBe(clientMsgIdB);
+
+    // User A was capped at exactly 50 messages in this sweep, proving user B was not starved
+    expect(receivedA.length).toBe(50);
+    for (let i = 0; i < 50; i++) {
+      expect(receivedA[i].counter).toBe(i + 1);
+    }
+
+    wsA.close();
+    wsB.close();
     await srv.stop();
   });
 });
