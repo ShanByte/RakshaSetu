@@ -33,7 +33,16 @@ const requestOtpLimiter = rateLimit({
 });
 
 authRouter.post("/register", registerLimiter, asyncHandler(register));
+authRouter.post("/api/v1/register", registerLimiter, asyncHandler(register));
+
 authRouter.post("/request-otp", requestOtpLimiter, asyncHandler(requestOtp));
+authRouter.post("/api/v1/request-otp", requestOtpLimiter, asyncHandler(requestOtp));
+
 authRouter.post("/login", loginLimiter, asyncHandler(login));
+authRouter.post("/api/v1/login", loginLimiter, asyncHandler(login));
+
 authRouter.post("/refresh-token", asyncHandler(refreshToken));
+authRouter.post("/api/v1/refresh-token", asyncHandler(refreshToken));
+
 authRouter.post("/logout", asyncHandler(logout));
+authRouter.post("/api/v1/logout", asyncHandler(logout));
