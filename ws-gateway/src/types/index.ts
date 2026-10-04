@@ -84,7 +84,8 @@ export type MessageSendPayload = z.infer<typeof messageSendPayloadSchema>;
 
 export const messageDeliveredPayloadSchema = z
   .object({
-    id: z.string().uuid("id must be a valid UUID")
+    id: z.string().uuid("id must be a valid UUID"),
+    senderId: z.string().optional()
   })
   .strict();
 

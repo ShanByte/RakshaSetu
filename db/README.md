@@ -7,7 +7,7 @@ This directory contains database schemas, migration proposals, performance bench
 - **Sole Migration Runner**: Shantanu's Prisma setup in `backend/prisma` is the single source of truth for repository migrations and database state.
 - **Additive Proposals**: To prevent migration conflicts and drift, WebSocket gateway and messaging schema additions are authored as additive patches in `db/proposals/`.
 - **Review & Merge Cycle**:
-  1. Additive Prisma schema models and fields are defined in `db/proposals/gateway-additive.prisma.patch`.
+  1. Additive Prisma schema models and fields are defined in `backend/prisma/schema.prisma` (applied via `20261003000000_gateway_additive`).
   2. SQL migrations with hand-crafted PostgreSQL constraints (`CHECK`, partial indexes) are drafted in `db/proposals/<timestamp>_<name>/migration.sql`.
   3. Every proposal is pre-verified against an isolated scratch database container for zero drift (`prisma migrate diff` reports empty migration).
   4. Shantanu reviews and applies the patch to `backend/prisma/` via standard Prisma commands.

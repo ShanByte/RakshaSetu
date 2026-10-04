@@ -109,7 +109,9 @@ function parseRestRoutes() {
     authRouter: "backend/src/routes/auth.routes.ts",
     adminRouter: "backend/src/routes/admin.routes.ts",
     groupRouter: "backend/src/routes/group.routes.ts",
-    auditRouter: "backend/src/routes/audit.routes.ts"
+    auditRouter: "backend/src/routes/audit.routes.ts",
+    prekeyRouter: "backend/src/routes/prekey.routes.ts",
+    messageRouter: "backend/src/routes/message.routes.ts"
   };
 
   const mounts = [];

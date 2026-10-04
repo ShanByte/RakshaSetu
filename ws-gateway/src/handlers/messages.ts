@@ -198,7 +198,8 @@ export async function executeSendMessageTransaction(
 export async function markMessageDelivered(
   pool: pg.Pool,
   recipientId: string,
-  clientMsgId: string
+  clientMsgId: string,
+  senderId?: string
 ): Promise<boolean> {
   const updateDeliverySql = `
     WITH target AS (
@@ -211,6 +212,7 @@ export async function markMessageDelivered(
           m.id = $2
           OR (m.client_msg_id = (CASE WHEN $2 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN $2::uuid ELSE NULL END))
         )
+        AND ($3::text IS NULL OR m.sender_id = $3)
       LIMIT 1
     )
     UPDATE message_deliveries
@@ -220,7 +222,11 @@ export async function markMessageDelivered(
     RETURNING message_id;
   `;
 
-  const res = await pool.query<{ message_id: string }>(updateDeliverySql, [recipientId, clientMsgId]);
+  const res = await pool.query<{ message_id: string }>(updateDeliverySql, [
+    recipientId,
+    clientMsgId,
+    senderId ?? null
+  ]);
   if (res.rowCount === 0) {
     return false;
   }

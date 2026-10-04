@@ -493,7 +493,7 @@ export const GroupsPage: React.FC = () => {
               >
                 {approvedUsers.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.name} {u.servicePpoId ? `(PPO: ${u.servicePpoId})` : `(${u.phone})`}
+                    {u.name} — PPO: {u.servicePpoId || 'N/A'} — Phone: {u.phone}
                   </option>
                 ))}
               </select>
@@ -519,7 +519,7 @@ export const GroupsPage: React.FC = () => {
           <div>
             <div className="flex items-center justify-between">
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Demo Placeholder Key (Base64)
+                Demo placeholder key (real wrapping happens on the device)
               </label>
               <button
                 type="button"
@@ -597,7 +597,7 @@ export const GroupsPage: React.FC = () => {
               >
                 {approvedUsers.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.name} {u.servicePpoId ? `(PPO: ${u.servicePpoId})` : `(${u.phone})`}
+                    {u.name} — PPO: {u.servicePpoId || 'N/A'} — Phone: {u.phone}
                   </option>
                 ))}
               </select>
@@ -678,7 +678,7 @@ export const GroupsPage: React.FC = () => {
               >
                 {approvedUsers.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.name} {u.servicePpoId ? `(PPO: ${u.servicePpoId})` : `(${u.phone})`}
+                    {u.name} — PPO: {u.servicePpoId || 'N/A'} — Phone: {u.phone}
                   </option>
                 ))}
               </select>
