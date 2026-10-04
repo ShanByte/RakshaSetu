@@ -77,13 +77,11 @@ The MVP uses a simplified encrypted group-key model. Full Signal-style group Sen
 
 ---
 
-### 🛡️ 4. Network Security with WireGuard
+### 🛡️ 4. Network Security Architecture (Planned WireGuard Integration)
 
-RakshaSetu includes a **WireGuard-based network security demonstration**.
+RakshaSetu specifies a **WireGuard-based network security tunnel** in its target operational architecture.
 
-The hackathon implementation demonstrates a WireGuard tunnel between the backend host and a demonstration device.
-
-> ⚠️ **Important:** The current MVP does not route the mobile application's live traffic through the WireGuard tunnel. Full device/application-level VPN enforcement is part of the future production architecture.
+> ⚠️ **Implementation Status:** WireGuard tunnel configuration and mandatory VPN routing are planned for future production deployment and are not bundled into this repository's codebase. The current MVP operates over standard TLS/WSS connections.
 
 ---
 
@@ -176,7 +174,7 @@ The architecture separates **client-side cryptography, backend services, persist
 | 💬 Real-Time Communication | **WebSocket**                             | Real-time message delivery                        |
 | 🗄️ Database               | **PostgreSQL**                            | Users, groups, memberships, messages & audit logs |
 | 🔐 Cryptography            | **Signal Protocol / established library** | 1-to-1 E2EE                                       |
-| 🌐 Network Security        | **WireGuard**                             | Secure network tunnel demonstration               |
+| 🌐 Network Security        | **WireGuard (Planned) / TLS**             | Transport security (WireGuard tunnel planned)     |
 | 📹 Communication           | **WebRTC**                                | Planned / stretch 1-to-1 calling                  |
 | 🔑 Authentication          | **JWT + approval-based access**           | Session & authorization control                   |
 

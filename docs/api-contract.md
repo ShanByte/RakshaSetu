@@ -1,5 +1,8 @@
 # 🛡️ RakshaSetu: Cross-Team Cryptographic & Technical API Contract
 
+> [!IMPORTANT]
+> **LIVE MESSAGING CONTRACT NOTICE:** The live, authoritative contract for WebSocket messaging, envelope formats, frame schemas, delivery guarantees, and sequence tracking is defined in [docs/ws-gateway/ws-contract.md](ws-gateway/ws-contract.md). This document serves as the cross-team architectural reference.
+
 **Document Version:** `1.1.0`  
 **Status:** `DRAFT — PENDING LIBSIGNAL PROTOTYPE & TEAM APPROVAL`  
 
