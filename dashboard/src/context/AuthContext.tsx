@@ -40,20 +40,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     async function initSession() {
       try {
-        const { accessToken } = await authApi.refreshToken();
+        const refreshData = await authApi.refreshToken();
         if (!mounted) return;
 
-        setAccessToken(accessToken);
-        const payload = parseJwt(accessToken);
+        setAccessToken(refreshData.accessToken);
+        const payload = parseJwt(refreshData.accessToken);
         const cachedUserStr = sessionStorage.getItem('rs_profile');
         const cachedUser = cachedUserStr ? JSON.parse(cachedUserStr) : null;
+        const profileUser = refreshData.user || cachedUser;
+
+        if (profileUser) {
+          sessionStorage.setItem('rs_profile', JSON.stringify(profileUser));
+        }
 
         if (payload?.userId) {
           setUser({
             id: payload.userId,
-            role: payload.role || 'ADMIN',
-            name: cachedUser?.name || 'Authorized Admin',
-            phone: cachedUser?.phone || '',
+            role: payload.role || profileUser?.role || 'ADMIN',
+            name: profileUser?.name || 'Authorized Admin',
+            phone: profileUser?.phone || '',
           });
         }
       } catch {

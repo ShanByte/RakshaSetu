@@ -1,8 +1,13 @@
 import { apiFetch } from './client';
-import { PendingUser } from '../types';
+import { ApprovedUser, PendingUser } from '../types';
 
 export async function getVerificationQueue(): Promise<PendingUser[]> {
   const result = await apiFetch<{ users: PendingUser[] }>('/admin/verification-queue');
+  return result.data.users;
+}
+
+export async function getApprovedUsers(): Promise<ApprovedUser[]> {
+  const result = await apiFetch<{ users: ApprovedUser[] }>('/admin/users');
   return result.data.users;
 }
 
