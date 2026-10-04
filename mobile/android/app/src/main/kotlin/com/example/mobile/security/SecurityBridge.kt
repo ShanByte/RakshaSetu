@@ -1355,6 +1355,45 @@ class SecurityBridge(
             }
 
             // ------------------------------------------------------------
+            // Secure Hardware-Backed Token / Credential Storage
+            // ------------------------------------------------------------
+
+            "storeSecureString" -> {
+                try {
+                    val key = call.argument<String>("key")
+                        ?: throw IllegalArgumentException("key is required")
+                    val value = call.argument<String>("value")
+                        ?: throw IllegalArgumentException("value is required")
+                    getSignalStore().writeSecureString(key, value)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("SECURE_STORAGE_ERROR", "Failed to store secure string: ${e.localizedMessage}", null)
+                }
+            }
+
+            "getSecureString" -> {
+                try {
+                    val key = call.argument<String>("key")
+                        ?: throw IllegalArgumentException("key is required")
+                    val value = getSignalStore().readSecureString(key)
+                    result.success(value)
+                } catch (e: Exception) {
+                    result.error("SECURE_STORAGE_ERROR", "Failed to read secure string: ${e.localizedMessage}", null)
+                }
+            }
+
+            "deleteSecureString" -> {
+                try {
+                    val key = call.argument<String>("key")
+                        ?: throw IllegalArgumentException("key is required")
+                    val deleted = getSignalStore().deleteSecureString(key)
+                    result.success(deleted)
+                } catch (e: Exception) {
+                    result.error("SECURE_STORAGE_ERROR", "Failed to delete secure string: ${e.localizedMessage}", null)
+                }
+            }
+
+            // ------------------------------------------------------------
             // Unknown method
             // ------------------------------------------------------------
 

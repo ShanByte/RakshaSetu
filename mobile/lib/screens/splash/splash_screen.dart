@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/raksha_badge.dart';
 
 /// Startup splash screen displaying RakshaSetu branding
@@ -13,6 +14,7 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen> {
   Timer? _navigationTimer;
+  final AuthService _authService = AuthService();
 
   @override
   void initState() {
@@ -21,9 +23,16 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   void _startTimer() {
-    _navigationTimer = Timer(const Duration(milliseconds: 2200), () {
+    _navigationTimer = Timer(const Duration(milliseconds: 1500), () async {
       if (!mounted) return;
-      _navigateToLogin();
+      final hasActiveSession = await _authService.restoreSession();
+      if (!mounted) return;
+
+      if (hasActiveSession) {
+        Navigator.pushReplacementNamed(context, '/home');
+      } else {
+        Navigator.pushReplacementNamed(context, '/login');
+      }
     });
   }
 

@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/raksha_badge.dart';
 
-/// UI-only registration screen for RakshaSetu.
+/// Real backend-connected registration screen for RakshaSetu operator nodes.
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
 
@@ -10,21 +11,88 @@ class RegisterScreen extends StatefulWidget {
 }
 
 class _RegisterScreenState extends State<RegisterScreen> {
+  final _servicePpoIdController = TextEditingController(text: 'ARMY-10294');
   final _nameController = TextEditingController(text: 'Officer K. Sharma');
-  final _unitController = TextEditingController(text: 'Tactical Unit Delta');
-  final _passwordController = TextEditingController(text: 'securePassword123');
+  final _phoneController = TextEditingController(text: '+919876543210');
+
+  final AuthService _authService = AuthService();
+  bool _isLoading = false;
+  String? _errorMessage;
 
   @override
   void dispose() {
+    _servicePpoIdController.dispose();
     _nameController.dispose();
-    _unitController.dispose();
-    _passwordController.dispose();
+    _phoneController.dispose();
     super.dispose();
   }
 
-  void _handleRegister() {
-    // UI-only for now: directly navigate to Home
-    Navigator.pushReplacementNamed(context, '/home');
+  Future<void> _handleRegister() async {
+    final servicePpoId = _servicePpoIdController.text.trim().toUpperCase();
+    final name = _nameController.text.trim();
+    final phone = _phoneController.text.trim();
+
+    if (servicePpoId.isEmpty || name.isEmpty || phone.isEmpty) {
+      setState(() {
+        _errorMessage = 'All fields are required for node registration.';
+      });
+      return;
+    }
+
+    if (!RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(phone.replaceAll(RegExp(r'[\s-]'), ''))) {
+      setState(() {
+        _errorMessage = 'Phone number must be in E.164 international format (e.g. +919876543210).';
+      });
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final user = await _authService.register(
+        servicePpoId: servicePpoId,
+        name: name,
+        phone: phone,
+      );
+
+      if (!mounted) return;
+
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.verified_user, color: Colors.green, size: 48),
+          title: const Text('Registration Submitted'),
+          content: Text(
+            'Node enrollment request for ${user['name']} (${user['servicePpoId']}) has been recorded with status: ${user['status']}.\n\n'
+            'An administrator must verify and approve your registration before you can sign in.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                Navigator.pushReplacementNamed(context, '/login');
+              },
+              child: const Text('Proceed to Sign In'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
   }
 
   @override
@@ -61,22 +129,23 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
                 const SizedBox(height: 24),
 
-                // Note banner
+                // Live status banner
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.secondaryContainer.withAlpha(90),
+                    color: theme.colorScheme.primaryContainer.withAlpha(90),
                     borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: theme.colorScheme.primary.withAlpha(50)),
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.shield_outlined, color: theme.colorScheme.secondary, size: 20),
+                      Icon(Icons.security, color: theme.colorScheme.primary, size: 20),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'UI Preview: Node registration will integrate with AndroidKeyStore identity.',
+                          'Hardware-backed cryptographic enrollment via backend REST API.',
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSecondaryContainer,
+                            color: theme.colorScheme.onPrimaryContainer,
                           ),
                         ),
                       ),
@@ -85,49 +154,86 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
                 const SizedBox(height: 20),
 
-                // Full Name
+                // Error message banner
+                if (_errorMessage != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.errorContainer,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.error_outline, color: theme.colorScheme.error),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _errorMessage!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onErrorContainer,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+
+                // Service PPO / Army ID
+                TextField(
+                  controller: _servicePpoIdController,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(
+                    labelText: 'Service PPO ID / Army Identifier',
+                    prefixIcon: Icon(Icons.badge_outlined),
+                    border: OutlineInputBorder(),
+                    hintText: 'e.g. ARMY-10294 or DEF-842',
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Full Name / Call Sign
                 TextField(
                   controller: _nameController,
                   decoration: const InputDecoration(
                     labelText: 'Full Name / Call Sign',
                     prefixIcon: Icon(Icons.person_outline),
                     border: OutlineInputBorder(),
+                    hintText: 'e.g. Officer K. Sharma',
                   ),
                 ),
                 const SizedBox(height: 16),
 
-                // Department / Unit
+                // Phone number
                 TextField(
-                  controller: _unitController,
+                  controller: _phoneController,
+                  keyboardType: TextInputType.phone,
                   decoration: const InputDecoration(
-                    labelText: 'Assigned Unit / Department',
-                    prefixIcon: Icon(Icons.groups_outlined),
+                    labelText: 'Registered Phone Number',
+                    prefixIcon: Icon(Icons.phone_outlined),
                     border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // Passcode
-                TextField(
-                  controller: _passwordController,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Passcode',
-                    prefixIcon: Icon(Icons.lock_outline),
-                    border: OutlineInputBorder(),
+                    hintText: '+919876543210 (E.164)',
                   ),
                 ),
                 const SizedBox(height: 24),
 
                 // Register button
                 FilledButton.icon(
-                  onPressed: _handleRegister,
-                  icon: const Icon(Icons.app_registration),
-                  label: const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12.0),
+                  onPressed: _isLoading ? null : _handleRegister,
+                  icon: _isLoading
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.app_registration),
+                  label: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12.0),
                     child: Text(
-                      'Complete Registration',
-                      style: TextStyle(fontSize: 16),
+                      _isLoading ? 'Submitting to Backend...' : 'Submit Node Registration',
+                      style: const TextStyle(fontSize: 16),
                     ),
                   ),
                 ),
@@ -143,7 +249,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     ),
                     TextButton(
                       onPressed: () {
-                        Navigator.pop(context);
+                        Navigator.pushReplacementNamed(context, '/login');
                       },
                       child: const Text('Sign In'),
                     ),

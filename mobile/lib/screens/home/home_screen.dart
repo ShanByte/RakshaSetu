@@ -1,12 +1,46 @@
 import 'package:flutter/material.dart';
+import '../../services/auth_service.dart';
 
 /// Main home dashboard providing navigation to Chats, Contacts, Profile, and Security.
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  final AuthService _authService = AuthService();
+  Map<String, dynamic>? _user;
+  int _approvedGroupCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDashboardData();
+  }
+
+  Future<void> _loadDashboardData() async {
+    final user = await _authService.getCurrentUser();
+    int groupCount = 0;
+    try {
+      final groups = await _authService.fetchApprovedGroups();
+      groupCount = groups.length;
+    } catch (_) {}
+
+    if (mounted) {
+      setState(() {
+        _user = user;
+        _approvedGroupCount = groupCount;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final userName = _user?['name'] as String? ?? 'Operator Node';
+    final userRole = _user?['role'] as String? ?? 'USER';
 
     return Scaffold(
       appBar: AppBar(
@@ -18,7 +52,7 @@ class HomeScreen extends StatelessWidget {
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20),
             ),
             Text(
-              'Tactical Node #842 • Online',
+              '$userName • $userRole • Online',
               style: theme.textTheme.labelSmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -34,10 +68,13 @@ class HomeScreen extends StatelessWidget {
             },
           ),
           IconButton(
-            icon: const Icon(Icons.person_outline),
-            tooltip: 'Operator Profile',
-            onPressed: () {
-              Navigator.pushNamed(context, '/profile');
+            icon: const Icon(Icons.logout),
+            tooltip: 'Sign Out',
+            onPressed: () async {
+              await _authService.logout();
+              if (context.mounted) {
+                Navigator.pushReplacementNamed(context, '/login');
+              }
             },
           ),
         ],
@@ -85,7 +122,7 @@ class HomeScreen extends StatelessWidget {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Secure local communications ready',
+                              '$_approvedGroupCount approved group channel(s) available',
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.onPrimaryContainer.withAlpha(200),
                               ),
@@ -118,7 +155,7 @@ class HomeScreen extends StatelessWidget {
                 children: [
                   _NavCard(
                     title: 'Secure Chats',
-                    subtitle: '4 Active Channels',
+                    subtitle: '$_approvedGroupCount Approved Group(s)',
                     icon: Icons.chat_bubble_outline,
                     color: Colors.blue,
                     onTap: () {
@@ -127,7 +164,7 @@ class HomeScreen extends StatelessWidget {
                   ),
                   _NavCard(
                     title: 'Contacts & Nodes',
-                    subtitle: '5 Verified Nodes',
+                    subtitle: 'Verified Directory',
                     icon: Icons.contacts_outlined,
                     color: Colors.teal,
                     onTap: () {
@@ -145,7 +182,7 @@ class HomeScreen extends StatelessWidget {
                   ),
                   _NavCard(
                     title: 'Operator Profile',
-                    subtitle: 'Unit & Node Config',
+                    subtitle: 'Node Identity',
                     icon: Icons.person_outline,
                     color: Colors.deepPurple,
                     onTap: () {
@@ -208,7 +245,6 @@ class HomeScreen extends StatelessWidget {
         onDestinationSelected: (index) {
           switch (index) {
             case 0:
-              // Already on home
               break;
             case 1:
               Navigator.pushNamed(context, '/chat');
@@ -277,16 +313,16 @@ class _NavCard extends StatelessWidget {
 
     return Card(
       elevation: 0,
-      color: theme.colorScheme.surfaceContainerLow,
+      color: color.withAlpha(25),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: theme.colorScheme.outlineVariant.withAlpha(80)),
+        side: BorderSide(color: color.withAlpha(80)),
       ),
-      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
         child: Padding(
-          padding: const EdgeInsets.all(14.0),
+          padding: const EdgeInsets.all(16.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -294,10 +330,10 @@ class _NavCard extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: color.withAlpha(25),
-                  shape: BoxShape.circle,
+                  color: color.withAlpha(40),
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(icon, color: color, size: 22),
+                child: Icon(icon, color: color, size: 24),
               ),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

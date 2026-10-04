@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/dlp/clipboard_guard.dart';
+import '../../core/dlp/no_copy_text_field.dart';
+import '../../core/dlp/protected_text.dart';
 import '../../models/chat_message.dart';
+import '../../services/auth_service.dart';
 import '../../services/signal_messaging_service.dart';
 import 'chat_list_screen.dart';
 
@@ -28,6 +32,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final SignalMessagingService _messagingService = SignalMessagingService();
+  final ClipboardGuard _clipboardGuard = ClipboardGuard();
 
   StreamSubscription? _msgSubscription;
 
@@ -36,6 +41,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    _clipboardGuard.start();
     _messages = [
       ChatMessage(
         id: 'init_1',
@@ -92,10 +98,17 @@ class _ChatScreenState extends State<ChatScreen> {
       });
       _scrollToBottom();
     });
+
+    AuthService().getValidAccessToken().then((token) {
+      if (token != null && mounted) {
+        _messagingService.connectWebSocket(accessToken: token);
+      }
+    });
   }
 
   @override
   void dispose() {
+    _clipboardGuard.stop();
     _msgSubscription?.cancel();
     _textController.dispose();
     _scrollController.dispose();
@@ -136,11 +149,13 @@ class _ChatScreenState extends State<ChatScreen> {
     _scrollToBottom();
 
     try {
+      final token = await AuthService().getValidAccessToken() ?? 'dev_mock_jwt_token';
+
       // Send through Signal Messaging Service with native Double Ratchet encryption
       final sent = await _messagingService.sendMessage(
         peerUserId: widget.peerUserId,
         plaintext: text,
-        accessToken: 'dev_mock_jwt_token',
+        accessToken: token,
       );
 
       if (!mounted) return;
@@ -305,7 +320,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         crossAxisAlignment:
                             isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                         children: [
-                          Text(
+                          ProtectedText(
                             msg.text,
                             style: TextStyle(
                               color: isMe
@@ -347,9 +362,8 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Row(
                 children: [
                   Expanded(
-                    child: TextField(
+                    child: NoCopyTextField(
                       controller: _textController,
-                      textCapitalization: TextCapitalization.sentences,
                       decoration: InputDecoration(
                         hintText: 'Type message (E2EE Signal encrypted)...',
                         contentPadding: const EdgeInsets.symmetric(

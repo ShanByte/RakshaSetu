@@ -120,6 +120,28 @@ class PersistentSignalProtocolStore(
             mkdirs()
         }
 
+    private val credentialsDirectory =
+        File(rootDirectory, "credentials").apply {
+            mkdirs()
+        }
+
+    fun writeSecureString(key: String, value: String) {
+        val file = File(credentialsDirectory, "${safeEncode(key)}.bin")
+        writeEncrypted(file, value.toByteArray(Charsets.UTF_8))
+    }
+
+    fun readSecureString(key: String): String? {
+        val file = File(credentialsDirectory, "${safeEncode(key)}.bin")
+        if (!file.exists()) return null
+        val bytes = readAndMigrateIfNeeded(file)
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    fun deleteSecureString(key: String): Boolean {
+        val file = File(credentialsDirectory, "${safeEncode(key)}.bin")
+        return if (file.exists()) file.delete() else true
+    }
+
     private val keyStoreLock = Any()
     @Volatile
     private var cachedKey: SecretKey? = null
