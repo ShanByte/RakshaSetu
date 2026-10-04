@@ -56,7 +56,99 @@ Immediately upon writing received ciphertext to local secure storage, the client
   "event": "message:delivered",
   "id": "ack-001",
   "payload": {
-    "id": "<MESSAGE_UUID>"
+    "id": "<MESSAGE_UUID>",
+    "senderId": "<SENDER_USER_ID>"
+  }
+}
+```
+- **Sender Disambiguation (`payload.senderId`)**:
+  - Clients **should send `senderId`** alongside `id` to disambiguate delivery receipts when two senders happen to generate identical client message UUIDs.
+  - `senderId` is **optional on the server** for backward compatibility with existing clients.
+  - **Validation Behavior**: If `senderId` is supplied, the database update checks `m.sender_id = $3`. If it does not match the stored message sender, the update affects zero rows and the server rejects the receipt with error code `VALIDATION_FAILED` (`"Invalid message identifier"`).
+  - **Omission Fallback**: If `senderId` is omitted, the server retains the existing authenticated-recipient authorization check, matching solely on the authenticated recipient's identity (`recipient_id`) and message identifier.
+
+### Core 5-Frame Protocol Sequence (App-Team Ready Examples)
+
+Below is the coherent end-to-end lifecycle for sending and acknowledging an encrypted message between Sender (`usr-sender-101`) and Recipient (`usr-recipient-202`):
+
+#### 1. Authentication Handshake (`auth`, Client -> Server)
+*Sent immediately upon connection opening; authenticates connection via JWT from `/login`.*
+```json
+{
+  "v": 1,
+  "event": "auth",
+  "id": "auth-init-001",
+  "payload": {
+    "token": "<JWT_ACCESS_TOKEN>"
+  }
+}
+```
+*(Server acknowledges with `auth:ok`: `{"v":1,"event":"auth:ok","id":"auth-init-001","payload":{"userId":"usr-sender-101"}}`).*
+
+#### 2. Message Send (`message:send`, Client -> Server)
+*Dispatched by sender client to transmit 1:1 or group ciphertext. Exactly one of `recipientId` or `groupId` must be non-null.*
+```json
+{
+  "v": 1,
+  "event": "message:send",
+  "id": "msg-send-001",
+  "payload": {
+    "id": "c1f7a24a-2f41-4d7a-8d76-bc3e7a17cf12",
+    "recipientId": "usr-recipient-202",
+    "msgType": 0,
+    "counter": 1,
+    "ciphertext": "ZXhhbXBsZS1jaXBoZXJ0ZXh0LWJhc2U2NA==",
+    "ratchetHeader": "ZXhhbXBsZS1yYXRjaGV0LWhlYWRlcg=="
+  }
+}
+```
+
+#### 3. Message Acknowledgment (`message:ack`, Server -> Client)
+*Returned to sender client once PostgreSQL transaction commits.*
+```json
+{
+  "v": 1,
+  "event": "message:ack",
+  "id": "msg-send-001",
+  "payload": {
+    "id": "c1f7a24a-2f41-4d7a-8d76-bc3e7a17cf12",
+    "status": "stored",
+    "seq": 4501,
+    "sentAt": "2026-10-04T08:00:00.123Z"
+  }
+}
+```
+
+#### 4. Message Push / Receive (`message:receive`, Server -> Recipient Client)
+*Pushed to recipient client over active WebSocket or delivered during offline catch-up.*
+```json
+{
+  "v": 1,
+  "event": "message:receive",
+  "payload": {
+    "id": "c1f7a24a-2f41-4d7a-8d76-bc3e7a17cf12",
+    "senderId": "usr-sender-101",
+    "groupId": null,
+    "msgType": 0,
+    "counter": 1,
+    "ciphertext": "ZXhhbXBsZS1jaXBoZXJ0ZXh0LWJhc2U2NA==",
+    "ratchetHeader": "ZXhhbXBsZS1yYXRjaGV0LWhlYWRlcg==",
+    "sentAt": "2026-10-04T08:00:00.123Z",
+    "seq": 4501
+  }
+}
+```
+
+#### 5. Delivery Receipt (`message:delivered`, Recipient Client -> Server)
+*Sent by recipient client immediately after writing received ciphertext to local secure storage.*
+```json
+{
+  "v": 1,
+  "event": "message:delivered",
+  "id": "ack-deliv-001",
+  "payload": {
+    "id": "c1f7a24a-2f41-4d7a-8d76-bc3e7a17cf12",
+    "senderId": "usr-sender-101"
   }
 }
 ```

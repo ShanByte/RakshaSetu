@@ -1,3 +1,8 @@
+-- =============================================================================
+-- PROPOSAL AWAITING REVIEW BY SHANTANU (DO NOT EXECUTE OR APPLY DIRECTLY)
+-- Target Scope: Staged schema proposal under db/proposals/
+-- =============================================================================
+
 -- Step 1: Create Audit Event Type Enum
 CREATE TYPE "GatewayAuditEventType" AS ENUM (
     'AUTH_SUCCESS',
@@ -39,6 +44,10 @@ CREATE TABLE "gateway_audit_logs_y2026m10" PARTITION OF "gateway_audit_logs"
 CREATE TABLE "gateway_audit_logs_y2026m11" PARTITION OF "gateway_audit_logs"
     FOR VALUES FROM ('2026-11-01 00:00:00+00') TO ('2026-12-01 00:00:00+00');
 
+-- Step 3b: Fallback DEFAULT partition
+-- Catches rows if monthly pre-provisioning cron fails, preventing fatal "no partition of relation found for row" errors.
+CREATE TABLE "gateway_audit_logs_default" PARTITION OF "gateway_audit_logs" DEFAULT;
+
 -- Step 4: Indexes for efficient querying by operator/compliance dashboards
 CREATE INDEX "gateway_audit_logs_actor_idx" ON "gateway_audit_logs" ("actor_id", "timestamp" DESC);
 CREATE INDEX "gateway_audit_logs_event_idx" ON "gateway_audit_logs" ("event_type", "timestamp" DESC);
@@ -72,13 +81,19 @@ CREATE TRIGGER "trg_prevent_audit_truncate"
     EXECUTE FUNCTION prevent_audit_log_truncate();
 
 -- Step 6: Security Boundary & Role Permissions
--- App-level runtime roles (e.g., raksha_gateway) must only be granted INSERT and SELECT:
---   GRANT INSERT, SELECT ON TABLE gateway_audit_logs TO raksha_gateway;
---   GRANT INSERT, SELECT ON ALL TABLES IN SCHEMA public TO raksha_gateway; -- (or per-partition)
---   REVOKE UPDATE, DELETE, TRUNCATE ON TABLE gateway_audit_logs FROM raksha_gateway;
+-- App-level runtime roles (e.g., raksha_gateway) must only be granted scoped INSERT and SELECT on audit tables:
+--   GRANT INSERT, SELECT ON TABLE "gateway_audit_logs" TO raksha_gateway;
+--   GRANT INSERT, SELECT ON TABLE "gateway_audit_logs_y2026m10" TO raksha_gateway;
+--   GRANT INSERT, SELECT ON TABLE "gateway_audit_logs_y2026m11" TO raksha_gateway;
+--   GRANT INSERT, SELECT ON TABLE "gateway_audit_logs_default" TO raksha_gateway;
+--   (NEVER grant on ALL TABLES IN SCHEMA public or ALTER DEFAULT PRIVILEGES across public,
+--    which would violate least-privilege role boundaries in db/roles.sql)
+--   REVOKE UPDATE, DELETE, TRUNCATE ON TABLE "gateway_audit_logs" FROM raksha_gateway;
 --
--- IMPORTANT SECURITY NOTE ON IMMUTABILITY BOUNDARIES:
--- Database triggers and REVOKE grants defend against operational application roles and standard DML errors.
--- However, triggers DO NOT prevent PostgreSQL superusers or the table owner from altering, disabling triggers
--- (ALTER TABLE ... DISABLE TRIGGER ALL), or dropping the table. For true legal/regulatory tamper-proofing,
--- detached historical partitions must be archived to external Write-Once-Read-Many (WORM) storage.
+-- OPERATIONAL GAPS & IMMUTABILITY BOUNDARIES:
+-- 1. Unpartitioned write failure: Without pre-created partitions, PostgreSQL aborts inserts with
+--    "no partition of relation found for row". The default partition catches overflows, but automated
+--    partition management (e.g. pg_partman or cron) must be configured in backend infrastructure before launch.
+-- 2. Triggers defend against application DML and operator error, but DO NOT prevent PostgreSQL superusers
+--    or the table owner from disabling triggers (ALTER TABLE ... DISABLE TRIGGER ALL) or dropping tables.
+--    For legal/compliance immutability (SOC2/HIPAA), detached partitions must be exported to external WORM storage.

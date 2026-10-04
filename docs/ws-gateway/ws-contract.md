@@ -149,10 +149,20 @@ Client                                                  Server
   "v": 1,
   "event": "message:delivered",
   "payload": {
-    "id": "c1f7a24a-2f41-4d7a-8d76-bc3e7a17cf12"
+    "id": "c1f7a24a-2f41-4d7a-8d76-bc3e7a17cf12",
+    "senderId": "cuid-sender-id"
   }
 }
 ```
+- **Payload Fields**:
+  - `id` (string, UUID, required): The client message UUID (`client_msg_id`) or internal message ID being acknowledged.
+  - `senderId` (string, optional): The user ID of the message sender. Clients **should** supply `senderId` to disambiguate deliveries and prevent cross-marking if two senders happen to reuse the same client message UUID.
+- **Server Validation & Semantics**:
+  - `senderId` is **optional on the server** for backward compatibility.
+  - If `senderId` is provided, it must match the stored message sender (`m.sender_id`). If it does not match, the delivery update matches zero rows and the server returns error code `VALIDATION_FAILED` (`"Invalid message identifier"`).
+  - If `senderId` is omitted, the server maintains the existing authenticated-recipient authorization checks, matching solely on the authenticated recipient (`recipient_id`) and message identifier.
+
+*(For a consolidated walkthrough of all five client-server operational frames, see [Core 5-Frame Protocol Sequence in INTEGRATION.md](file:///Users/pruthvirajkharade/Documents/GitHub/RakshaSetu/docs/ws-gateway/INTEGRATION.md#core-5-frame-protocol-sequence-app-team-ready-examples)).*
 
 #### 7. `presence:update` (Server -> Client)
 *Broadcast to mutual group members when a contact connects or disconnects.*
