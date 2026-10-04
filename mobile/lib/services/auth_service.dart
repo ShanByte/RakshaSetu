@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'native_security_service.dart';
 
 /// Secure authentication service managing backend registration, OTP verification,
@@ -17,6 +18,9 @@ class AuthService {
 
   final NativeSecurityService _nativeSecurity;
   final String _defaultBaseUrl;
+
+  /// Real-time notifier for the authenticated session officer/user code for forensic DLP watermarking.
+  final ValueNotifier<String?> sessionUserCodeNotifier = ValueNotifier<String?>(null);
 
   // In-memory cache for fast access and headless test fallback
   String? _cachedAccessToken;
@@ -250,8 +254,10 @@ class AuthService {
           } catch (_) {}
         }
       }
+      sessionUserCodeNotifier.value = _cachedUser?['servicePpoId'] as String? ?? _cachedUser?['id'] as String?;
       return true;
     }
+    sessionUserCodeNotifier.value = null;
     return false;
   }
 
@@ -345,6 +351,7 @@ class AuthService {
     _cachedAccessToken = accessToken;
     _cachedRefreshToken = refreshToken;
     _cachedUser = userData;
+    sessionUserCodeNotifier.value = userData['servicePpoId'] as String? ?? userData['id'] as String?;
 
     await _nativeSecurity.storeSecureString(_keyAccessToken, accessToken);
     if (refreshToken != null) {
@@ -358,6 +365,7 @@ class AuthService {
     _cachedAccessToken = null;
     _cachedRefreshToken = null;
     _cachedUser = null;
+    sessionUserCodeNotifier.value = null;
 
     await _nativeSecurity.deleteSecureString(_keyAccessToken);
     await _nativeSecurity.deleteSecureString(_keyRefreshToken);

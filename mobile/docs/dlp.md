@@ -26,7 +26,7 @@ Raksha-Setu is designed for verified defence personnel handling sensitive operat
 
 ### Native Bridge (`raksha/dlp`)
 - `enableSecure`: Sets `FLAG_SECURE` on the window (`window.addFlags(...)`).
-- `disableSecure`: Clears `FLAG_SECURE` (`window.clearFlags(...)`).
+- `disableSecure`: Clears `FLAG_SECURE` (`window.clearFlags(...)`) in debug builds only (`BuildConfig.DEBUG`). Blocked and rejected in release builds.
 - `isCaptured`: Returns `null` on Android, as Android enforces protection directly at the compositor level rather than reporting capture status to applications.
 
 ### Security Limitations
@@ -45,10 +45,7 @@ Instead of impossible blocking, Raksha-Setu employs **detection** and **proactiv
 1. **Screenshot Detection**:
    - The app registers an observer for `UIApplication.userDidTakeScreenshotNotification`.
    - When triggered, native iOS dispatches the `screenshotTaken` method call over `raksha/dlp` to Flutter.
-   - Flutter's `DlpService` raises an event, allowing the client to:
-     - Log an immutable security audit event.
-     - Display an in-app warning banner notifying the user that screenshot capture has been recorded.
-     - Transmit an incident alert to the defence backend security monitoring server.
+   - Flutter's `DlpService` exposes the `screenshotStream` broadcast stream, notifying in-app components when screenshot capture occurs.
 
 2. **Screen Recording Detection & Content Shielding**:
    - iOS supports detecting active screen recording or AirPlay screen mirroring via `UIScreen.capturedDidChangeNotification` and the `UIScreen.main.isCaptured` property (iOS 11.0+).
@@ -118,7 +115,7 @@ To protect sensitive operational communications against casual extraction and ex
 
 3. **`ClipboardGuard` (`lib/core/dlp/clipboard_guard.dart`)**:
    - A `WidgetsBindingObserver` that monitors lifecycle changes and clears the system clipboard (`Clipboard.setData(const ClipboardData(text: ''))`) when the app transitions to `AppLifecycleState.paused`.
-   - **Scope & Integration Note**: `ClipboardGuard` currently runs only on the DLP demo page and must be started on the real chat screens later.
+   - **Scope & Integration Note**: `ClipboardGuard` runs at the application root (`lib/app/app.dart`) and protects clipboard contents app-wide upon backgrounding.
 
 ### Security Limits & Threat Vectors
 These copy prevention controls provide defense-in-depth UI resistance; however, they do not claim to be unbreakable. The following inherent security limitations apply:

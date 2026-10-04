@@ -190,6 +190,7 @@ class SignalMessagingService {
                 'event': 'message:delivered',
                 'payload': {
                   'id': messageId,
+                  'senderId': senderId,
                 },
               }),
             );

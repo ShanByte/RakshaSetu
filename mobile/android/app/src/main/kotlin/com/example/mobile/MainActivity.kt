@@ -171,11 +171,19 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "disableSecure" -> {
-                    window.clearFlags(
-                        WindowManager.LayoutParams.FLAG_SECURE
-                    )
-
-                    result.success(true)
+                    if (BuildConfig.DEBUG) {
+                        window.clearFlags(
+                            WindowManager.LayoutParams.FLAG_SECURE
+                        )
+                        result.success(true)
+                    } else {
+                        // Fail closed: In release builds, disabling FLAG_SECURE is strictly prohibited.
+                        result.error(
+                            "SECURITY_RESTRICTION",
+                            "Clearing FLAG_SECURE is disabled in release builds.",
+                            null
+                        )
+                    }
                 }
 
                 "isCaptured" -> {
