@@ -256,4 +256,43 @@ class NativeSecurityService {
       return 'Error: $e';
     }
   }
+
+  /// Securely stores a credential string (JWT access/refresh token) encrypted
+  /// with Android Keystore AES-256-GCM.
+  Future<bool> storeSecureString(String key, String value) async {
+    try {
+      final result = await _channel.invokeMethod<bool>(
+        'storeSecureString',
+        {'key': key, 'value': value},
+      );
+      return result ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Securely retrieves an encrypted credential string from Android Keystore.
+  Future<String?> getSecureString(String key) async {
+    try {
+      return await _channel.invokeMethod<String>(
+        'getSecureString',
+        {'key': key},
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Deletes a stored credential string.
+  Future<bool> deleteSecureString(String key) async {
+    try {
+      final result = await _channel.invokeMethod<bool>(
+        'deleteSecureString',
+        {'key': key},
+      );
+      return result ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

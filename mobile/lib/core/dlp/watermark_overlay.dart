@@ -7,7 +7,7 @@ import 'package:mobile/core/dlp/dlp_service.dart';
 ///
 /// Features:
 /// 1. Tiled watermark rotated at -30 degrees with semi-transparent grey text (~0.18 opacity),
-///    displaying user code and a live timestamp (e.g. `RS-7K2Q9 -+ 03 Oct 14:32`).
+///    displaying user code and a live timestamp (e.g. `RS-7K2Q9 · 03 Oct 14:32`).
 /// 2. Automatic minute-by-minute timestamp refresh with proper lifecycle cleanup.
 /// 3. Transparent interaction pass-through using [IgnorePointer].
 /// 4. Replaces underlying content with a high-security shielding cover when iOS screen recording
@@ -111,7 +111,7 @@ class _WatermarkOverlayState extends State<WatermarkOverlay> {
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-              color: Colors.red.withOpacity(0.15),
+              color: Colors.red.withValues(alpha: 0.15),
               shape: BoxShape.circle,
               border: Border.all(color: Colors.redAccent, width: 2),
             ),
@@ -159,7 +159,7 @@ class _WatermarkOverlayState extends State<WatermarkOverlay> {
                 Icon(Icons.lock_outline, size: 16, color: Colors.amberAccent),
                 SizedBox(width: 8),
                 Text(
-                  'DLP Active -+ Content Shielded',
+                  'DLP Active · Content Shielded',
                   style: TextStyle(
                     color: Colors.amberAccent,
                     fontSize: 12,
@@ -183,7 +183,7 @@ class _WatermarkOverlayState extends State<WatermarkOverlay> {
         : widget.child;
 
     final String watermarkString =
-        '${widget.userCode ?? WatermarkOverlay.defaultUserCode} -+ $_formattedTimestamp';
+        '${widget.userCode ?? WatermarkOverlay.defaultUserCode} · $_formattedTimestamp';
 
     return Stack(
       fit: StackFit.expand,
