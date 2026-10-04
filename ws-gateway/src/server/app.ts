@@ -464,7 +464,12 @@ export function createGatewayServer(config: EnvConfig, pool: pg.Pool, registry: 
         }
 
         try {
-          const updated = await markMessageDelivered(pool, currentUser.userId, delResult.data.id);
+          const updated = await markMessageDelivered(
+            pool,
+            currentUser.userId,
+            delResult.data.id,
+            delResult.data.senderId
+          );
           if (!updated) {
             // Unknown or foreign ids return VALIDATION_FAILED without revealing existence
             sendError(ws, "Invalid message identifier", "VALIDATION_FAILED", frame.id);

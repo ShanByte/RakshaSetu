@@ -1066,4 +1066,154 @@ describe("Stage 3 - Real-Time Relay, Transactions, Replay Defense & Backlog", ()
 
     ws.close();
   });
+
+  it("14. Delivery marking: two senders reusing client_msg_id cannot cross-mark delivery", async () => {
+    const senderA = "cuid_sender_cmid_a";
+    const senderB = "cuid_sender_cmid_b";
+    const recipient = "cuid_recipient_cmid";
+    const sharedClientMsgId = crypto.randomUUID();
+
+    await pool.query(`
+      INSERT INTO users (id, service_ppo_id, name, phone, status, role) VALUES
+      ('${senderA}', 'PPO-CMID-A', 'Sender A', '+919999900121', 'APPROVED', 'USER'),
+      ('${senderB}', 'PPO-CMID-B', 'Sender B', '+919999900122', 'APPROVED', 'USER'),
+      ('${recipient}', 'PPO-CMID-R', 'Recipient', '+919999900123', 'APPROVED', 'USER');
+    `);
+
+    const wsA = await connectAndAuth(senderA);
+    const wsB = await connectAndAuth(senderB);
+    const wsR = await connectAndAuth(recipient);
+
+    // Sender A sends with sharedClientMsgId
+    wsA.send(
+      JSON.stringify({
+        v: 1,
+        event: "message:send",
+        id: "send-a",
+        payload: {
+          id: sharedClientMsgId,
+          recipientId: recipient,
+          msgType: 0,
+          counter: 1,
+          ciphertext: Buffer.from("From A").toString("base64"),
+          ratchetHeader: Buffer.from("H").toString("base64")
+        }
+      })
+    );
+    await waitForEvent(wsA, "message:ack");
+    await waitForEvent(wsR, "message:receive");
+
+    // Sender B sends with same sharedClientMsgId
+    wsB.send(
+      JSON.stringify({
+        v: 1,
+        event: "message:send",
+        id: "send-b",
+        payload: {
+          id: sharedClientMsgId,
+          recipientId: recipient,
+          msgType: 0,
+          counter: 1,
+          ciphertext: Buffer.from("From B").toString("base64"),
+          ratchetHeader: Buffer.from("H").toString("base64")
+        }
+      })
+    );
+    await waitForEvent(wsB, "message:ack");
+    await waitForEvent(wsR, "message:receive");
+
+    // Verify both messages exist in DB and neither is delivered
+    const deliveriesBefore = await pool.query(
+      `SELECT m.sender_id, md.delivered_at
+       FROM message_deliveries md
+       JOIN messages m ON md.message_id = m.id
+       WHERE md.recipient_id = $1 AND m.client_msg_id = $2
+       ORDER BY m.sender_id ASC;`,
+      [recipient, sharedClientMsgId]
+    );
+    expect(deliveriesBefore.rows.length).toBe(2);
+    expect(deliveriesBefore.rows[0].delivered_at).toBeNull();
+    expect(deliveriesBefore.rows[1].delivered_at).toBeNull();
+
+    // Recipient marks delivery specifically for Sender A
+    wsR.send(
+      JSON.stringify({
+        v: 1,
+        event: "message:delivered",
+        id: "deliv-a",
+        payload: {
+          id: sharedClientMsgId,
+          senderId: senderA
+        }
+      })
+    );
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Check DB: Sender A's message MUST be delivered, Sender B's message MUST NOT be delivered
+    const deliveriesAfterA = await pool.query(
+      `SELECT m.sender_id, md.delivered_at
+       FROM message_deliveries md
+       JOIN messages m ON md.message_id = m.id
+       WHERE md.recipient_id = $1 AND m.client_msg_id = $2
+       ORDER BY m.sender_id ASC;`,
+      [recipient, sharedClientMsgId]
+    );
+    expect(deliveriesAfterA.rows.length).toBe(2);
+    const rowA = deliveriesAfterA.rows.find((r) => r.sender_id === senderA);
+    const rowB = deliveriesAfterA.rows.find((r) => r.sender_id === senderB);
+    expect(rowA.delivered_at).not.toBeNull();
+    expect(rowB.delivered_at).toBeNull();
+
+    // Now try to mark with a nonexistent sender ID for this clientMsgId -> should reject/fail
+    wsR.send(
+      JSON.stringify({
+        v: 1,
+        event: "message:delivered",
+        id: "deliv-nonexistent",
+        payload: {
+          id: sharedClientMsgId,
+          senderId: "nonexistent_sender"
+        }
+      })
+    );
+    const err = await waitForEvent(wsR, "error");
+    expect(err.payload.code).toBe("VALIDATION_FAILED");
+
+    // Sender B's delivery is still null
+    const checkBStillNull = await pool.query(
+      `SELECT md.delivered_at
+       FROM message_deliveries md
+       JOIN messages m ON md.message_id = m.id
+       WHERE md.recipient_id = $1 AND m.client_msg_id = $2 AND m.sender_id = $3;`,
+      [recipient, sharedClientMsgId, senderB]
+    );
+    expect(checkBStillNull.rows[0].delivered_at).toBeNull();
+
+    // Now recipient marks for Sender B
+    wsR.send(
+      JSON.stringify({
+        v: 1,
+        event: "message:delivered",
+        id: "deliv-b",
+        payload: {
+          id: sharedClientMsgId,
+          senderId: senderB
+        }
+      })
+    );
+    await new Promise((r) => setTimeout(r, 60));
+
+    const checkBNowMarked = await pool.query(
+      `SELECT md.delivered_at
+       FROM message_deliveries md
+       JOIN messages m ON md.message_id = m.id
+       WHERE md.recipient_id = $1 AND m.client_msg_id = $2 AND m.sender_id = $3;`,
+      [recipient, sharedClientMsgId, senderB]
+    );
+    expect(checkBNowMarked.rows[0].delivered_at).not.toBeNull();
+
+    wsA.close();
+    wsB.close();
+    wsR.close();
+  });
 });
