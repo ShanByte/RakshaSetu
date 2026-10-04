@@ -1,58 +1,140 @@
 # RakshaSetu Cross-Team Integration Guide
 
-## 1. Flutter Client Integration (Smit)
+This guide establishes the contractual interfaces and operational invariants between the WebSocket Gateway (`ws-gateway`) and the Mobile, Cryptographic, and Backend REST API components.
 
-### Message Ordering & Counter Invariant
-- **Strict FIFO Resend**: The mobile client **MUST resend any unacknowledged messages in ascending order before transmitting new sends**.
-  - The gateway enforces a strictly monotonic counter per sender in PostgreSQL (`WHERE last_counter < EXCLUDED.last_counter`).
-  - If the client transmits message $N+1$ and then attempts to retry message $N$, the server will reject message $N$ with `COUNTER_REPLAY`.
+---
+
+## 1. Flutter Mobile Client Integration (Smit)
+
+### Connection Handshake & Authentication
+1. **Endpoint**: `ws://<host>:3001` (or TLS `wss://<host>:3001`).
+2. **Initial Frame**: Mobile clients **MUST** send the `auth` frame within 10 seconds of establishing the WebSocket transport before sending any operational messages:
+   ```json
+   {
+     "v": 1,
+     "event": "auth",
+     "id": "auth-init-001",
+     "payload": {
+       "token": "<GENUINE_ACCESS_TOKEN_FROM_LOGIN>"
+     }
+   }
+   ```
+3. **Authentication Response**:
+   - Success:
+     ```json
+     {
+       "v": 1,
+       "event": "auth:ok",
+       "id": "auth-init-001",
+       "payload": {
+         "userId": "usr-123456"
+       }
+     }
+     ```
+   - Failure: The gateway responds with an error frame and immediately terminates the WebSocket connection with close code `4001` or `4003`.
+
+### Message Sending & Counter Invariant
+- **Strict FIFO Resend**: The mobile client **MUST resend unacknowledged messages in ascending counter order before transmitting newer sends**.
+  - The server enforces a strictly monotonic counter per sender in PostgreSQL (`WHERE last_counter < EXCLUDED.last_counter`).
+  - If the client transmits message $N+1$ and subsequently attempts to send message $N$, the server rejects message $N$ with error code `COUNTER_REPLAY`.
 - **At-Least-Once Delivery & Deduplication**:
-  - The server guarantees at-least-once delivery via `NOTIFY gw_msg` and background sweeps (`delivered_at IS NULL`).
-  - The client **MUST deduplicate incoming messages by `id` (UUID)**. If an acknowledgment or network frame was in flight during disconnection, duplicate delivery is expected.
-- **Display Ordering**: Clients **MUST sort messages locally for display; `seq` is NOT commit-ordered or gap-free**.
-  - PostgreSQL sequences allocate `seq` numbers at row insert time, which can complete out-of-order under concurrent transactions or leave gaps on rollback.
-  - Delivery backlog draining relies strictly on `delivered_at IS NULL`, and the client sorts display history by `sent_at` / `seq`.
+  - The server guarantees at-least-once delivery via real-time pub/sub (`NOTIFY gw_msg`) and undelivered backlog sweep (`delivered_at IS NULL`).
+  - The client **MUST deduplicate incoming messages by `id` (UUID)**. If an acknowledgment was lost in flight during transport interruption, duplicate redelivery will occur.
+- **Display Ordering**:
+  - Clients **MUST sort messages locally for display; `seq` is NOT guaranteed to be commit-ordered or gap-free**.
+  - PostgreSQL sequences allocate `seq` numbers at insert time, which can complete out-of-order under concurrent transactions or leave gaps on rollback.
 - **Envelope & Binary Fields**:
   - Transmit all frames as JSON: `{"v":1,"event":"...","id":"...","payload":{...}}`.
   - Cryptographic fields (`ciphertext`, `ratchetHeader`) **MUST** be standard base64 strings (`RFC 4648`).
-  - **Payload Ceiling & Media Scope**: The per-message payload ceiling is 64 KB (`MAX_PAYLOAD_BYTES: 65536`), supporting ~45 KB binary ciphertext (61,440 base64 chars) and 2 KB ratchet header. Media and attachments are out of scope for this version; no design has been chosen.
-- **Close Codes & Reconnection Policy**:
-  - `1001` (Going Away / Server Shutdown): Server is gracefully terminating. **Reconnect** with exponential backoff and jitter.
-  - `4001` (`SESSION_SUPERSEDED`): Another connection authenticated for this user. **DO NOT reconnect**. Display "Signed in elsewhere". (Note: A frame mid-transaction on the old socket may still commit; the new socket must use a counter higher than the last acked one.)
-  - `4002` (`SLOW_CONSUMER`): Backpressure limit reached (send buffer full). **Reconnect** after a short delay to allow client network buffers to clear.
-  - `4003` (`TOKEN_EXPIRED`): The JWT access token expired. Client **MUST refresh** via REST `/auth/refresh` before **reconnecting** with the fresh token.
-  - `4004` (`ACCOUNT_DISABLED`): Periodic background check found user is no longer `APPROVED` (e.g. `SUSPENDED` / `REJECTED`). **DO NOT reconnect**. Inform the user.
-  - `4005` (`RATE_LIMITED`): Repeated token-bucket limit violations. **Reconnect** after substantial backoff delay. Dropped `message:send` frames receive an error frame with the matching `id` and code `RATE_LIMITED`; dropped frames are **NOT** acked, and the client must resend the same `id` and monotonic `counter` in order before newer messages.
-  - Abnormal Disconnect / `1006`: Transport dropped or missed heartbeat ping/pong. **Reconnect** with exponential backoff and jitter.
-- **Simultaneous Connect Edge Case (Multi-Instance)**:
-  - If a user opens two connections to different gateway instances at the exact same millisecond, both instances may detect the duplicate and cross-kick each other with `gw_kick`. The client handles this gracefully via standard backoff reconnects unless closed with code `4001` or `4004`.
-- **Delivery Receipts**:
-  - Immediately upon persisting received ciphertext locally, send `message:delivered` with payload `{"id": "<uuid>"}`.
+  - **Payload Ceiling**: The maximum payload frame size is 64 KB (`MAX_PAYLOAD_BYTES: 65536`), supporting ~45 KB binary ciphertext (61,440 base64 chars) and 2 KB ratchet header. Media and file attachments are out of scope for this version.
+
+### Delivery Receipts
+Immediately upon writing received ciphertext to local secure storage, the client must acknowledge delivery:
+```json
+{
+  "v": 1,
+  "event": "message:delivered",
+  "id": "ack-001",
+  "payload": {
+    "id": "<MESSAGE_UUID>"
+  }
+}
+```
+
+### Close Codes & Client Reconnection Policy
+| Code | Reason | Meaning | Client Action |
+| :--- | :--- | :--- | :--- |
+| `1001` | Going Away | Server is gracefully restarting or shutting down | **Reconnect** with exponential backoff and jitter. |
+| `4001` | `SESSION_SUPERSEDED` | Another device/connection authenticated for this user | **DO NOT reconnect**. Display "Signed in elsewhere". |
+| `4002` | `SLOW_CONSUMER` | Client send buffer overflowed (backpressure triggered) | **Reconnect** after a short delay once local buffers drain. |
+| `4003` | `TOKEN_EXPIRED` | JWT access token expired | **Refresh token** via REST `/refresh-token` then **reconnect** with new token. |
+| `4004` | `ACCOUNT_DISABLED` | User status changed from `APPROVED` (e.g. suspended) | **DO NOT reconnect**. Display account suspension message. |
+| `4005` | `RATE_LIMITED` | Token-bucket rate limit exceeded | **Reconnect** with substantial backoff. Resend dropped messages in order. |
+| `1006` | Abnormal Closure | TCP transport dropped or heartbeat ping/pong missed | **Reconnect** with exponential backoff and jitter. |
 
 ---
 
 ## 2. Cryptographic Layer Integration (Shravan)
 
-### Replay Defense & Device Scope
-- **One Active Device Per User**: The gateway architecture strictly enforces **one active device per user**.
-  - Authenticating on a new connection automatically supersedes and closes any older socket of that user with error frame `SESSION_SUPERSEDED` and close code `4001`. Clients **MUST NOT** auto-reconnect on 4001 (show "Signed in elsewhere"). A frame already mid-transaction when a new socket connects may still commit; the new socket must use a counter higher than the last acked one.
-  - **Flag for Shravan**: The atomic counter in `sender_counters` is currently scoped **per sender** (`sender_id`). If multi-device support is introduced in future milestones, counter scoping must be extended to `(sender_id, device_id)`. The column `device_id` is already provisioned on the `messages` table.
-- **Prekey Tables**:
-  - Tables `signed_prekeys` and `one_time_prekeys` are defined in the schema and indexed on `(user_id, key_id)` with CASCADE deletes on `user_id`.
-  - The gateway treats all cryptographic bytes as opaque buffers; no key parsing or ratchet state inspection is performed server-side.
+### Replay Defense & Device Scoping
+- **Single Active Device Per User**: The gateway architecture strictly enforces **one active connection per user**.
+  - Authenticating on a new connection automatically supersedes and terminates any older connection of that user with error frame `SESSION_SUPERSEDED` and close code `4001`.
+  - Clients **MUST NOT** auto-reconnect on code `4001`.
+  - **Evolution Note**: The monotonic counter in `sender_counters` is currently scoped per sender (`sender_id`). If multi-device support is implemented in future releases, scoping will be expanded to composite key `(sender_id, device_id)`. The column `device_id` is already provisioned in the `messages` table schema.
+- **Prekey Tables & Pass-Through**:
+  - Tables `signed_prekeys` and `one_time_prekeys` are indexed on `(user_id, key_id)` with cascading foreign keys on `user_id`.
+  - The gateway treats all cryptographic bytes as opaque buffers; no cryptographic key parsing or ratchet state inspection is performed server-side.
+  - Zero plaintext is ever handled, processed, or logged by the gateway.
 
 ---
 
-## 3. Backend REST API Integration (Shantanu)
+## 3. Backend REST API & Database Integration (Shantanu)
 
-### JWT Authentication Alignment
-- Verified algorithm: `HS256`.
-- Verified issuer: `"raksha-setu"`.
-- Verified audience: `"raksha-setu-api"`.
-- Verified secret handling: `JWT_SECRET` is passed **directly as a UTF-8 string** to `jwt.verify` (matching `backend/src/middleware/auth.ts`).
+### Target Scope & Verification Boundaries
+- **Local Integration Against Checked-Out Source (VERIFIED)**:
+  - Verified against the local backend service built and executed from the repository source (`backend/`).
+  - Proves contract conformance with live `POST /request-otp` and `POST /login` endpoints, returning genuine HMAC-SHA256 tokens and session state.
+- **Deployed Shantanu Service (UNVERIFIED IN LOCAL ENVIRONMENT)**:
+  - Deployed staging or production REST services hosted externally by Shantanu were **not** probed and remain **unverified** in this local, offline environment.
+  - Contract verification against deployed infrastructure will take place once dedicated staging infrastructure is accessible.
 
-### Proposed Docker Compose Snippet
-*(For Shantanu's review; do not edit root docker-compose.yml directly)*
+### Real Authentication Alignment (`/login` & `/request-otp`)
+- **Token Verification**:
+  - Algorithm: `HS256`
+  - Issuer: `"raksha-setu"`
+  - Audience: `"raksha-setu-api"`
+  - Secret Handling: `JWT_SECRET` is passed **directly as a UTF-8 string** to `jwt.verify` (matching `backend/src/middleware/auth.ts`).
+  - Required Claims: `userId` (string) and `role` (`"ADMIN" | "USER"`).
+- **Token Acquisition**:
+  - User registers via `POST /register`.
+  - Admin approves via `POST /admin/approve/:id`.
+  - User requests OTP via `POST /request-otp` (`{ phone }`).
+  - User logs in via `POST /login` (`{ phone, otp }`), returning `{ accessToken, user }`.
+  - The issued `accessToken` is passed to `ws-gateway`'s `auth` frame.
+
+### Database Schema Alignment
+The gateway operates against the merged PostgreSQL schema including migrations:
+1. `20260929181140_init`: Initial schema (users, groups, group_members, messages, audit_log).
+2. `20260930100000_add_verification_otp`: OTP hash and expiry on verification requests.
+3. `20260930110000_add_refresh_tokens`: Refresh token table.
+4. `20260930120000_make_group_key_nullable`: Nullable group keys.
+5. `20261003000000_gateway_additive`: Delivery tracking, sender counters, prekeys, partial indexes (`messages_undelivered_idx`, `message_deliveries_undelivered_idx`).
+
+### Least-Privilege Gateway Role (`raksha_gateway`)
+The runtime gateway uses the `raksha_gateway` role defined in `db/roles.sql`:
+- **ZERO DELETE**: Denied across all tables.
+- **Column-Level UPDATE**: Permitted strictly on `messages(delivered_at)`, `message_deliveries(delivered_at)`, and `sender_counters(last_counter)`.
+- **Operational INSERT**: Permitted on `messages`, `message_deliveries`, `sender_counters`.
+- **Read-Only SELECT**: Permitted on `users`, `groups`, `group_members`, `signed_prekeys`, `one_time_prekeys`.
+- **Denied Tables**: No access granted to `verification_requests`, `refresh_tokens`, `audit_log`.
+- **Denied DDL**: `CREATE`, `ALTER`, `DROP`, `TRUNCATE` strictly denied.
+
+---
+
+## 4. Docker Compose Integration Snippet
+
+*(Documentation only; for Shantanu's review prior to updating root `docker-compose.yml`)*
+
 ```yaml
   ws-gateway:
     build:
@@ -62,11 +144,11 @@
     environment:
       NODE_ENV: development
       PORT: "3001"
-      DATABASE_URL: postgresql://postgres@db:5432/raksha_setu?schema=public
+      DATABASE_URL: postgresql://raksha_gateway@db:5432/raksha_setu?schema=public
       ALLOWED_ORIGINS: http://localhost:5173
       LOG_LEVEL: info
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"
     depends_on:
       db:
         condition: service_healthy
